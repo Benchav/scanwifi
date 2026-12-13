@@ -141,4 +141,3 @@ def test_classify_rca_roku_tv_with_airplay_not_ios() -> None:
     assert profile.brand == "RCA"
     assert profile.model == "LD08X (Roku)"
     assert profile.hostname == "ChavLau"
-

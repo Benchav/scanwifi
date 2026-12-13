@@ -11,25 +11,25 @@ from scanwifi.config import ScanConfig
 from scanwifi.domain.models import HostCandidate, NetworkContext, Signal, SignalType
 
 HIGH_SIGNAL_PORTS: tuple[int, ...] = (
-    22,     # SSH (Linux / macOS / Routers)
-    80,     # HTTP Admin / Web UI
-    139,    # NetBIOS Session
-    443,    # HTTPS Admin / Web UI
-    445,    # SMB (Windows / NAS / Samba)
-    515,    # LPD Printing
-    554,    # RTSP (IP Cameras / NVRs)
-    631,    # IPP (Printers / CUPS)
-    3389,   # RDP (Windows)
-    5000,   # Synology / Flask / UPnP
-    5357,   # WSDAPI (Windows Network Discovery)
-    5555,   # Android ADB (Android TV / TV Box / Dev Phone)
-    5900,   # VNC / Apple Screen Sharing
-    5985,   # WinRM (Windows)
-    7000,   # AirPlay (Smart TV / Apple TV)
-    8008,   # Google Cast / Chromecast / Android TV
-    8009,   # Google Cast TLS
-    8080,   # Alt HTTP / TV / Router UI
-    9100,   # Raw JetDirect Printing
+    22,  # SSH (Linux / macOS / Routers)
+    80,  # HTTP Admin / Web UI
+    139,  # NetBIOS Session
+    443,  # HTTPS Admin / Web UI
+    445,  # SMB (Windows / NAS / Samba)
+    515,  # LPD Printing
+    554,  # RTSP (IP Cameras / NVRs)
+    631,  # IPP (Printers / CUPS)
+    3389,  # RDP (Windows)
+    5000,  # Synology / Flask / UPnP
+    5357,  # WSDAPI (Windows Network Discovery)
+    5555,  # Android ADB (Android TV / TV Box / Dev Phone)
+    5900,  # VNC / Apple Screen Sharing
+    5985,  # WinRM (Windows)
+    7000,  # AirPlay (Smart TV / Apple TV)
+    8008,  # Google Cast / Chromecast / Android TV
+    8009,  # Google Cast TLS
+    8080,  # Alt HTTP / TV / Router UI
+    9100,  # Raw JetDirect Printing
     62078,  # Apple lockdownd (iPhone / iPad)
 )
 

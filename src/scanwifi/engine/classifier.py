@@ -229,7 +229,11 @@ class DeviceClassifier:
                     if "print" in lower_wt:
                         add_cat(DeviceCategory.PRINTER, 80, "ws_discovery", "WSD PrintDeviceType")
                         add_os(OSFamily.EMBEDDED, 30, "ws_discovery", "Impresora WSD")
-                    elif "networkvideotransmitter" in lower_wt or "device" in lower_wt and "onvif" in lower_wt:
+                    elif (
+                        "networkvideotransmitter" in lower_wt
+                        or "device" in lower_wt
+                        and "onvif" in lower_wt
+                    ):
                         add_cat(DeviceCategory.CAMERA, 80, "ws_discovery", "Camara ONVIF")
                         add_os(OSFamily.EMBEDDED, 45, "ws_discovery", "Firmware camara ONVIF")
                     elif "computer" in lower_wt:
@@ -317,9 +321,7 @@ class DeviceClassifier:
             add_cat(DeviceCategory.TV, 55, "heuristic", "Smart TV con Google Cast")
 
         best_os = (
-            max(os_scores.items(), key=lambda item: item[1])[0]
-            if os_scores
-            else OSFamily.UNKNOWN
+            max(os_scores.items(), key=lambda item: item[1])[0] if os_scores else OSFamily.UNKNOWN
         )
         best_os_score = os_scores.get(best_os, 0)
 

@@ -82,4 +82,3 @@ def test_parse_wsd_response() -> None:
     parsed = parse_wsd_response(xml)
     assert "NetworkVideoTransmitter" in parsed["types"]
     assert parsed["onvif_hint"] == "DS-2CD2143G2"
-

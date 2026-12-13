@@ -25,7 +25,10 @@ def _send_arp_windows_single(ip: str) -> str | None:
     if platform.system().lower() != "windows":
         return None
     try:
-        iphlpapi = ctypes.windll.iphlpapi  # type: ignore[attr-defined]
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:
+            return None
+        iphlpapi = windll.iphlpapi
         dest_ip = struct.unpack("<I", socket.inet_aton(ip))[0]
         mac_buf = (ctypes.c_ubyte * 6)()
         mac_len = ctypes.c_ulong(6)

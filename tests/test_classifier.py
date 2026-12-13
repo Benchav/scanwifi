@@ -121,3 +121,24 @@ def test_classify_windows_and_linux_hosts() -> None:
     linux_profile = classifier.classify(linux_host, linux_signals)
     assert linux_profile.os_family == OSFamily.LINUX
     assert linux_profile.brand == "Raspberry Pi"
+
+
+def test_classify_rca_roku_tv_with_airplay_not_ios() -> None:
+    classifier = DeviceClassifier()
+    host = HostCandidate(ip="192.168.1.4", mac="24:3F:75:FE:8F:C1", ttl=64)
+    signals = [
+        Signal(ip=host.ip, source=SignalType.MDNS, key="service", value="_airplay"),
+        Signal(ip=host.ip, source=SignalType.MDNS, key="friendly_name", value="ChavLau"),
+        Signal(ip=host.ip, source=SignalType.MDNS, key="manufacturer", value="RCA"),
+        Signal(ip=host.ip, source=SignalType.MDNS, key="model", value="LD08X"),
+        Signal(ip=host.ip, source=SignalType.MDNS, key="integrator", value="Roku"),
+        Signal(ip=host.ip, source=SignalType.PORT_BANNER, key="open_port", value="7000"),
+        Signal(ip=host.ip, source=SignalType.TTL, key="ttl", value="64"),
+    ]
+    profile = classifier.classify(host, signals)
+    assert profile.os_family == OSFamily.EMBEDDED
+    assert profile.category == DeviceCategory.TV
+    assert profile.brand == "RCA"
+    assert profile.model == "LD08X (Roku)"
+    assert profile.hostname == "ChavLau"
+

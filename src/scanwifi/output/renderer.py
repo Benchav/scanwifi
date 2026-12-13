@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
@@ -33,7 +35,7 @@ def render_scan_report(
     report: ScanReport,
     only_intruders: bool = False,
 ) -> None:
-    """Render summary header and ordered device table without icons."""
+    """Render summary header and ordered device table without truncating IPs or brands."""
     summary_text = (
         f"Interfaz: [bold]{report.network.interface_name}[/bold] | "
         f"Subred: [bold]{report.network.subnet_cidr}[/bold] | "
@@ -58,17 +60,18 @@ def render_scan_report(
         console.print("[green]No se detectaron dispositivos para los filtros aplicados.[/green]")
         return
 
-    table = Table(show_header=True, header_style="bold", expand=True)
-    table.add_column("#", justify="right", style="dim", width=3)
+    table = Table(show_header=True, header_style="bold", padding=(0, 1), expand=False)
+    table.add_column("#", justify="right", style="dim", no_wrap=True)
     table.add_column("Estado", no_wrap=True)
     table.add_column("IP", no_wrap=True)
     table.add_column("MAC", no_wrap=True)
-    table.add_column("Nombre / Alias")
-    table.add_column("Sistema Operativo", no_wrap=True)
+    table.add_column("Nombre", overflow="fold")
+    table.add_column("SO", no_wrap=True)
     table.add_column("Tipo", no_wrap=True)
-    table.add_column("Marca")
-    table.add_column("Modelo")
-    table.add_column("Confianza", no_wrap=True)
+    table.add_column("Marca / Modelo", overflow="fold")
+    table.add_column("Conf.", no_wrap=True)
+
+    has_unresolved_non_laa_brand = False
 
     for idx, dev in enumerate(devices, start=1):
         status_style = STATUS_STYLE.get(dev.trust_status, "white")
@@ -76,7 +79,7 @@ def render_scan_report(
 
         mac_display = dev.mac or "N/D"
         if dev.mac and dev.mac_randomized:
-            mac_display = f"{dev.mac} (LAA)"
+            mac_display = f"{dev.mac}*"
 
         name_parts = []
         if dev.alias:
@@ -84,6 +87,11 @@ def render_scan_report(
         if dev.hostname and dev.hostname != dev.alias:
             name_parts.append(dev.hostname)
         name_display = " / ".join(name_parts) if name_parts else "-"
+
+        brand_model_parts = [p for p in (dev.brand, dev.model) if p]
+        brand_model_display = " / ".join(brand_model_parts) if brand_model_parts else "-"
+        if not dev.brand and dev.mac and not dev.mac_randomized:
+            has_unresolved_non_laa_brand = True
 
         table.add_row(
             str(idx),
@@ -93,12 +101,18 @@ def render_scan_report(
             name_display,
             dev.os_family.value,
             dev.category.value,
-            dev.brand or "-",
-            dev.model or "-",
+            brand_model_display,
             f"[{conf_style}]{dev.confidence.value} ({dev.confidence_score})[/{conf_style}]",
         )
 
     console.print(table)
+    if any(d.mac_randomized for d in devices):
+        console.print("[dim]* MAC aleatoria/privada (bit LAA activo).[/dim]")
+    if has_unresolved_non_laa_brand and not Path("data/oui_cache.json").exists():
+        console.print(
+            "[dim]Sugerencia: ejecuta `.\\scanwifi.ps1 oui-update` "
+            "para ampliar la base offline de fabricantes (OUI).[/dim]"
+        )
 
 
 def render_device_inspection(console: Console, dev: DeviceProfile) -> None:
@@ -116,7 +130,7 @@ def render_device_inspection(console: Console, dev: DeviceProfile) -> None:
     )
     console.print(Panel(header, title=f"Inspeccion de Dispositivo {dev.ip}", expand=False))
 
-    ev_table = Table(title="Evidencia de Clasificacion", show_header=True, expand=True)
+    ev_table = Table(title="Evidencia de Clasificacion", show_header=True, expand=False)
     ev_table.add_column("Fuente", no_wrap=True)
     ev_table.add_column("Peso", justify="right", width=6)
     ev_table.add_column("Detalle")
@@ -134,7 +148,7 @@ def render_inventory(console: Console, records: list[TrustRecord]) -> None:
         )
         return
 
-    table = Table(title="Inventario de Dispositivos Registrados", show_header=True, expand=True)
+    table = Table(title="Inventario de Dispositivos Registrados", show_header=True, expand=False)
     table.add_column("Alias")
     table.add_column("MAC", no_wrap=True)
     table.add_column("Estado", no_wrap=True)

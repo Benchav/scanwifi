@@ -1,9 +1,10 @@
-"""mDNS / DNS-SD (Zeroconf) collector for Apple, Google Cast, Printers, and IoT metadata."""
+"""mDNS / DNS-SD (Zeroconf) collector for Apple, Google Cast, Roku, Printers, and IoT metadata."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 from typing import Any
 
 from zeroconf import IPVersion, ServiceStateChange, Zeroconf
@@ -17,6 +18,7 @@ MDNS_SERVICE_TYPES = [
     "_raop._tcp.local.",
     "_companion-link._tcp.local.",
     "_apple-mobdev2._tcp.local.",
+    "_homekit._tcp.local.",
     "_googlecast._tcp.local.",
     "_androidtvremote2._tcp.local.",
     "_ipp._tcp.local.",
@@ -25,8 +27,12 @@ MDNS_SERVICE_TYPES = [
     "_pdl-datastream._tcp.local.",
     "_smb._tcp.local.",
     "_ssh._tcp.local.",
+    "_workstation._tcp.local.",
+    "_device-info._tcp.local.",
     "_http._tcp.local.",
     "_hap._tcp.local.",
+    "_esphomelib._tcp.local.",
+    "_sonos._tcp.local.",
     "_spotify-connect._tcp.local.",
 ]
 
@@ -43,6 +49,20 @@ def _decode_txt_properties(raw_props: dict[bytes, bytes | None]) -> dict[str, st
     return decoded
 
 
+def _extract_instance_label(instance_name: str, service_type: str) -> str | None:
+    """Extract readable instance prefix from `ChavLau._airplay._tcp.local.`."""
+    suffix = f".{service_type}"
+    if instance_name.endswith(suffix):
+        prefix = instance_name[: -len(suffix)].strip()
+        # Ignore pure UUID instance names (e.g. Spotify Connect GUIDs)
+        if prefix and len(prefix) < 40 and prefix.count("-") < 4:
+            if "@" in prefix:
+                # RAOP instances use `MAC@FriendlyName`
+                prefix = prefix.split("@", 1)[1].strip()
+            return prefix or None
+    return None
+
+
 class MdnsSignalCollector:
     """Browses local mDNS services to extract hostnames, models, and device capabilities."""
 
@@ -54,12 +74,12 @@ class MdnsSignalCollector:
         context: NetworkContext,
         config: ScanConfig,
     ) -> list[Signal]:
-        """Listen for mDNS announcements and map service records back to known host IPs."""
-        del context
+        """Listen for mDNS announcements across the active subnet."""
+        del hosts
         if not config.enable_mdns:
             return []
 
-        known_ips = {h.ip for h in hosts}
+        subnet = ipaddress.IPv4Network(context.subnet_cidr, strict=False)
         discovered_items: list[tuple[str, str]] = []
         seen_pairs: set[tuple[str, str]] = set()
         signals: list[Signal] = []
@@ -99,7 +119,7 @@ class MdnsSignalCollector:
                 if not loaded:
                     return
                 addresses = info.parsed_addresses(IPVersion.V4Only)
-                target_ips = [ip for ip in addresses if ip in known_ips]
+                target_ips = [ip for ip in addresses if ipaddress.IPv4Address(ip) in subnet]
                 if not target_ips:
                     return
 
@@ -108,6 +128,8 @@ class MdnsSignalCollector:
                 clean_host = server_name[:-6] if server_name.endswith(".local") else server_name
 
                 service_label = service_type.replace("._tcp.local.", "")
+                instance_label = _extract_instance_label(name, service_type)
+
                 for ip in target_ips:
                     meta: dict[str, Any] = {
                         "instance": name,
@@ -133,7 +155,6 @@ class MdnsSignalCollector:
                             )
                         )
 
-                    # Extract rich model / brand / friendly name hints from TXT
                     model_val = txt.get("model") or txt.get("am") or txt.get("md") or txt.get("ty")
                     if not model_val and txt.get("usb_MDL"):
                         model_val = txt["usb_MDL"]
@@ -148,7 +169,7 @@ class MdnsSignalCollector:
                             )
                         )
 
-                    friendly_val = txt.get("fn")
+                    friendly_val = txt.get("fn") or instance_label
                     if friendly_val:
                         signals.append(
                             Signal(
@@ -167,6 +188,17 @@ class MdnsSignalCollector:
                                 source=SignalType.MDNS,
                                 key="manufacturer",
                                 value=mfg_val,
+                            )
+                        )
+
+                    integrator_val = txt.get("integrator")
+                    if integrator_val:
+                        signals.append(
+                            Signal(
+                                ip=ip,
+                                source=SignalType.MDNS,
+                                key="integrator",
+                                value=integrator_val,
                             )
                         )
 

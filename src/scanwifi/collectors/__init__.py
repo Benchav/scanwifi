@@ -5,6 +5,7 @@ from scanwifi.collectors.netbios_dns_collector import NetbiosDnsCollector
 from scanwifi.collectors.oui_collector import OuiSignalCollector
 from scanwifi.collectors.port_banner_collector import PortBannerCollector
 from scanwifi.collectors.ssdp_collector import SsdpSignalCollector
+from scanwifi.collectors.ws_discovery_collector import WsDiscoveryCollector
 
 __all__ = [
     "MdnsSignalCollector",
@@ -12,4 +13,5 @@ __all__ = [
     "OuiSignalCollector",
     "PortBannerCollector",
     "SsdpSignalCollector",
+    "WsDiscoveryCollector",
 ]

@@ -6,6 +6,7 @@ import ipaddress
 
 from scanwifi.collectors.netbios_dns_collector import parse_nbstat_response
 from scanwifi.collectors.ssdp_collector import parse_upnp_xml
+from scanwifi.collectors.ws_discovery_collector import parse_wsd_response
 from scanwifi.discovery.arp_table import _parse_arp_output
 
 
@@ -62,3 +63,23 @@ def test_parse_nbstat_response() -> None:
     machine, workgroup = parse_nbstat_response(header + entry)
     assert machine == "DESKTOP-OFICINA"
     assert workgroup is None
+
+
+def test_parse_wsd_response() -> None:
+    xml = """<?xml version="1.0" encoding="utf-8"?>
+    <soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"
+                   xmlns:wsd="http://schemas.xmlsoap.org/ws/2005/04/discovery">
+      <soap:Body>
+        <wsd:ProbeMatches>
+          <wsd:ProbeMatch>
+            <wsd:Types>dn:NetworkVideoTransmitter</wsd:Types>
+            <wsd:Scopes>onvif://www.onvif.org/hardware/DS-2CD2143G2</wsd:Scopes>
+          </wsd:ProbeMatch>
+        </wsd:ProbeMatches>
+      </soap:Body>
+    </soap:Envelope>
+    """
+    parsed = parse_wsd_response(xml)
+    assert "NetworkVideoTransmitter" in parsed["types"]
+    assert parsed["onvif_hint"] == "DS-2CD2143G2"
+

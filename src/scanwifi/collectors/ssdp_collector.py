@@ -110,11 +110,12 @@ class SsdpSignalCollector:
         context: NetworkContext,
         config: ScanConfig,
     ) -> list[Signal]:
-        """Broadcast SSDP M-SEARCH and fetch deviceDesc.xml for discovered local hosts."""
+        """Broadcast SSDP M-SEARCH and fetch deviceDesc.xml for hosts in the active subnet."""
+        del hosts
         if not config.enable_ssdp:
             return []
 
-        known_ips = {h.ip for h in hosts}
+        subnet = ipaddress.IPv4Network(context.subnet_cidr, strict=False)
         loop = asyncio.get_running_loop()
         protocol = _SsdpProtocol()
         transport: asyncio.DatagramTransport | None = None
@@ -138,7 +139,10 @@ class SsdpSignalCollector:
 
         locations_by_ip: dict[str, set[str]] = {}
         for ip, headers in protocol.responses:
-            if ip not in known_ips:
+            try:
+                if ipaddress.IPv4Address(ip) not in subnet:
+                    continue
+            except ValueError:
                 continue
             server_hdr = headers.get("server")
             if server_hdr:

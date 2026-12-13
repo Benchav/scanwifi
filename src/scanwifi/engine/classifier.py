@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import platform
+import socket
 from collections import defaultdict
 
 from scanwifi.discovery.arp_table import is_randomized_mac
@@ -19,9 +21,42 @@ from scanwifi.domain.models import (
 from scanwifi.engine.rules import (
     KEYWORD_RULES,
     PORT_SIGNATURES,
+    TV_MANUFACTURERS,
     VENDOR_PRIORS,
     resolve_apple_model,
 )
+
+
+def _read_local_hardware_info() -> tuple[OSFamily, str | None, str | None, str | None]:
+    """Read OS, hostname, brand, and model directly for the local machine."""
+    sys_name = platform.system().lower()
+    os_family = {
+        "windows": OSFamily.WINDOWS,
+        "linux": OSFamily.LINUX,
+        "darwin": OSFamily.MACOS,
+    }.get(sys_name, OSFamily.UNKNOWN)
+    hostname = socket.gethostname() or None
+    brand: str | None = None
+    model: str | None = None
+
+    if sys_name == "windows":
+        try:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"HARDWARE\DESCRIPTION\System\BIOS",
+            ) as key:
+                mfg_val, _ = winreg.QueryValueEx(key, "SystemManufacturer")
+                prod_val, _ = winreg.QueryValueEx(key, "SystemProductName")
+                if isinstance(mfg_val, str) and mfg_val.strip():
+                    brand = mfg_val.strip()
+                if isinstance(prod_val, str) and prod_val.strip():
+                    model = prod_val.strip()
+        except OSError:
+            pass
+
+    return os_family, hostname, brand, model
 
 
 class DeviceClassifier:
@@ -31,7 +66,7 @@ class DeviceClassifier:
         """Score OS, category, brand, model, and confidence from all collected signals."""
         os_scores: dict[OSFamily, int] = defaultdict(int)
         cat_scores: dict[DeviceCategory, int] = defaultdict(int)
-        evidence: list[EvidenceItem] = []
+        evidence_map: dict[tuple[str, str], int] = {}
 
         brand: str | None = None
         model: str | None = None
@@ -39,36 +74,47 @@ class DeviceClassifier:
         open_ports: set[int] = set()
         services: set[str] = set()
         udn_hint: str | None = None
+        integrator_hint: str | None = None
         mac_randomized = is_randomized_mac(host.mac)
+
+        def record_evidence(source: str, detail: str, weight: int) -> None:
+            key = (source, detail)
+            evidence_map[key] = max(evidence_map.get(key, 0), weight)
 
         def add_os(family: OSFamily | None, weight: int, source: str, detail: str) -> None:
             if family is not None and weight > 0:
                 os_scores[family] += weight
-                evidence.append(EvidenceItem(source=source, detail=detail, weight=weight))
+                record_evidence(source, detail, weight)
 
         def add_cat(category: DeviceCategory | None, weight: int, source: str, detail: str) -> None:
             if category is not None and weight > 0:
                 cat_scores[category] += weight
-                evidence.append(EvidenceItem(source=source, detail=detail, weight=weight))
+                record_evidence(source, detail, weight)
+
+        hostname_candidates: list[tuple[int, str]] = []
+        brand_candidates: list[tuple[int, str]] = []
+        model_candidates: list[tuple[int, str]] = []
+
+        if host.is_local_host:
+            local_os, local_host, local_brand, local_model = _read_local_hardware_info()
+            add_os(local_os, 95, "local_system", f"Sistema operativo local: {local_os.value}")
+            add_cat(DeviceCategory.PC_LAPTOP, 85, "local_system", "Equipo local de ejecucion")
+            if local_host:
+                hostname_candidates.append((100, local_host))
+            if local_brand:
+                brand_candidates.append((100, local_brand))
+            if local_model:
+                model_candidates.append((100, local_model))
 
         if host.is_gateway:
             add_cat(DeviceCategory.ROUTER_AP, 90, "discovery", "Puerta de enlace predeterminada")
             add_os(OSFamily.EMBEDDED, 35, "discovery", "Router/Gateway local")
 
-        # Pass 1: Extract structured fields & primary protocol signals
-        hostname_candidates: list[tuple[int, str]] = []
-        brand_candidates: list[tuple[int, str]] = []
-        model_candidates: list[tuple[int, str]] = []
-
         for sig in signals:
             if sig.source == SignalType.OUI:
                 if sig.key == "mac_randomized":
                     mac_randomized = True
-                    evidence.append(
-                        EvidenceItem(
-                            source="oui", detail="MAC aleatoria/privada (bit LAA activo)", weight=0
-                        )
-                    )
+                    record_evidence("oui", "MAC aleatoria/privada (bit LAA activo)", 0)
                 elif sig.key == "vendor":
                     brand_candidates.append((40, sig.value))
                     if sig.value in VENDOR_PRIORS:
@@ -89,24 +135,51 @@ class DeviceClassifier:
                         add_os(OSFamily.EMBEDDED, 35, "mdns", f"Impresora mDNS {sig.value}")
                     elif sig.value in ("_googlecast", "_androidtvremote2"):
                         add_cat(
-                            DeviceCategory.TV_BOX, 65, "mdns", f"Servicio Cast/TV mDNS {sig.value}"
+                            DeviceCategory.TV_BOX,
+                            65,
+                            "mdns",
+                            f"Servicio Cast/TV mDNS {sig.value}",
                         )
-                        add_os(OSFamily.ANDROID, 45, "mdns", f"Ecosistema Cast/Android {sig.value}")
+                        add_os(
+                            OSFamily.ANDROID,
+                            45,
+                            "mdns",
+                            f"Ecosistema Cast/Android {sig.value}",
+                        )
                     elif sig.value == "_apple-mobdev2":
                         add_os(OSFamily.IOS, 75, "mdns", "Servicio Apple mobdev2")
                         add_cat(DeviceCategory.PHONE, 55, "mdns", "Dispositivo movil Apple")
                         brand_candidates.append((85, "Apple"))
-                    elif sig.value in ("_airplay", "_raop", "_companion-link"):
+                    elif sig.value in ("_airplay", "_raop"):
+                        # AirPlay 2 is supported by Smart TVs (LG, Samsung, Roku) and Apple TV
+                        add_cat(DeviceCategory.TV, 25, "mdns", f"Receptor AirPlay ({sig.value})")
+                    elif sig.value == "_companion-link":
                         brand_candidates.append((70, "Apple"))
-                        add_os(OSFamily.IOS, 25, "mdns", f"Servicio Apple {sig.value}")
+                        add_os(OSFamily.IOS, 25, "mdns", "Servicio Apple companion-link")
                     elif sig.value == "_smb":
                         add_cat(DeviceCategory.PC_LAPTOP, 20, "mdns", "Comparticion SMB mDNS")
+                    elif sig.value == "_esphomelib":
+                        add_os(OSFamily.EMBEDDED, 65, "mdns", "Firmware ESPHome IoT")
+                        add_cat(DeviceCategory.IOT, 80, "mdns", "Dispositivo domotico ESPHome")
                 elif sig.key == "hostname":
                     hostname_candidates.append((90, sig.value))
                 elif sig.key == "friendly_name":
-                    hostname_candidates.append((85, sig.value))
+                    hostname_candidates.append((92, sig.value))
                 elif sig.key == "manufacturer":
-                    brand_candidates.append((85, sig.value))
+                    brand_candidates.append((90, sig.value))
+                    if sig.value.lower() in TV_MANUFACTURERS:
+                        add_cat(
+                            DeviceCategory.TV,
+                            55,
+                            "mdns",
+                            f"Fabricante TV en mDNS: {sig.value}",
+                        )
+                elif sig.key == "integrator":
+                    integrator_hint = sig.value
+                    services.add(sig.value)
+                    if sig.value.lower() == "roku":
+                        add_os(OSFamily.EMBEDDED, 65, "mdns", "Sistema integrado Roku OS")
+                        add_cat(DeviceCategory.TV, 50, "mdns", "Plataforma Roku TV")
                 elif sig.key in ("model", "apple_model_code"):
                     resolved = resolve_apple_model(sig.value)
                     if resolved:
@@ -121,6 +194,13 @@ class DeviceClassifier:
             elif sig.source == SignalType.SSDP:
                 if sig.key == "manufacturer":
                     brand_candidates.append((95, sig.value))
+                    if sig.value.lower() in TV_MANUFACTURERS:
+                        add_cat(
+                            DeviceCategory.TV,
+                            45,
+                            "ssdp",
+                            f"Fabricante TV UPnP: {sig.value}",
+                        )
                 elif sig.key == "model_name":
                     model_candidates.append((95, sig.value))
                 elif sig.key == "model_number" and not model_candidates:
@@ -135,9 +215,26 @@ class DeviceClassifier:
                     if "mediarenderer" in lower_dt or "tv" in lower_dt:
                         add_cat(DeviceCategory.TV, 55, "ssdp", f"UPnP deviceType: {sig.value}")
                     elif "internetgateway" in lower_dt or "wandevice" in lower_dt:
-                        add_cat(DeviceCategory.ROUTER_AP, 75, "ssdp", f"UPnP Gateway: {sig.value}")
+                        add_cat(
+                            DeviceCategory.ROUTER_AP,
+                            75,
+                            "ssdp",
+                            f"UPnP Gateway: {sig.value}",
+                        )
                     elif "printer" in lower_dt:
                         add_cat(DeviceCategory.PRINTER, 80, "ssdp", f"UPnP Printer: {sig.value}")
+                elif sig.key == "wsd_types":
+                    services.add(sig.value)
+                    lower_wt = sig.value.lower()
+                    if "print" in lower_wt:
+                        add_cat(DeviceCategory.PRINTER, 80, "ws_discovery", "WSD PrintDeviceType")
+                        add_os(OSFamily.EMBEDDED, 30, "ws_discovery", "Impresora WSD")
+                    elif "networkvideotransmitter" in lower_wt or "device" in lower_wt and "onvif" in lower_wt:
+                        add_cat(DeviceCategory.CAMERA, 80, "ws_discovery", "Camara ONVIF")
+                        add_os(OSFamily.EMBEDDED, 45, "ws_discovery", "Firmware camara ONVIF")
+                    elif "computer" in lower_wt:
+                        add_os(OSFamily.WINDOWS, 40, "ws_discovery", "WSD Computer")
+                        add_cat(DeviceCategory.PC_LAPTOP, 35, "ws_discovery", "WSD Computer")
                 elif sig.key == "server":
                     lower_srv = sig.value.lower()
                     if "linux" in lower_srv:
@@ -163,7 +260,7 @@ class DeviceClassifier:
                         p_os, p_os_w, p_cat, p_cat_w, desc = PORT_SIGNATURES[port]
                         add_os(p_os, p_os_w, "ports", desc)
                         add_cat(p_cat, p_cat_w, "ports", desc)
-                elif sig.key.startswith("banner_"):
+                elif sig.key.startswith(("banner_", "http_title_")):
                     services.add(sig.value)
                     lower_b = sig.value.lower()
                     if "ubuntu" in lower_b or "debian" in lower_b or "openssh" in lower_b:
@@ -184,7 +281,10 @@ class DeviceClassifier:
                     )
                 elif ttl_val > 200:
                     add_os(
-                        OSFamily.EMBEDDED, 25, "ttl", f"TTL={ttl_val} (patron equipo de red ~255)"
+                        OSFamily.EMBEDDED,
+                        25,
+                        "ttl",
+                        f"TTL={ttl_val} (patron equipo de red ~255)",
                     )
 
         if hostname_candidates:
@@ -194,7 +294,9 @@ class DeviceClassifier:
         if model_candidates:
             model = sorted(model_candidates, key=lambda x: x[0], reverse=True)[0][1]
 
-        # Pass 2: Semantic keyword analysis across combined descriptive text
+        if integrator_hint and model and integrator_hint.lower() not in model.lower():
+            model = f"{model} ({integrator_hint})"
+
         combined_text = " ".join(
             part for part in (hostname, brand, model, " ".join(services)) if part
         ).lower()
@@ -205,7 +307,6 @@ class DeviceClassifier:
                 if k_brand and not brand:
                     brand = k_brand
 
-        # Disambiguate Android TV Box vs Phone if Google Cast + ADB or TV keywords are present
         if (
             (8008 in open_ports or 8009 in open_ports)
             and cat_scores[DeviceCategory.TV_BOX] > 0
@@ -215,9 +316,10 @@ class DeviceClassifier:
         ):
             add_cat(DeviceCategory.TV, 55, "heuristic", "Smart TV con Google Cast")
 
-        # Choose top OS and Category
         best_os = (
-            max(os_scores.items(), key=lambda item: item[1])[0] if os_scores else OSFamily.UNKNOWN
+            max(os_scores.items(), key=lambda item: item[1])[0]
+            if os_scores
+            else OSFamily.UNKNOWN
         )
         best_os_score = os_scores.get(best_os, 0)
 
@@ -238,16 +340,20 @@ class DeviceClassifier:
 
         if mac_randomized and best_os == OSFamily.UNKNOWN and best_cat == DeviceCategory.UNKNOWN:
             best_cat = DeviceCategory.PHONE
-            evidence.append(
-                EvidenceItem(
-                    source="heuristic",
-                    detail=(
-                        "MAC aleatoria sin servicios abiertos: "
-                        "probable telefono movil en reposo"
-                    ),
-                    weight=15,
-                )
+            record_evidence(
+                "heuristic",
+                "MAC aleatoria sin servicios abiertos: probable telefono movil en reposo",
+                15,
             )
+
+        evidence = [
+            EvidenceItem(source=src, detail=det, weight=wt)
+            for (src, det), wt in sorted(
+                evidence_map.items(),
+                key=lambda item: item[1],
+                reverse=True,
+            )
+        ]
 
         fingerprint_id = _build_fingerprint_id(hostname, brand, model, udn_hint)
 
@@ -267,7 +373,7 @@ class DeviceClassifier:
             open_ports=sorted(open_ports),
             services=sorted(services),
             fingerprint_id=fingerprint_id,
-            evidence=sorted(evidence, key=lambda e: e.weight, reverse=True),
+            evidence=evidence,
             raw_signals=signals,
         )
 

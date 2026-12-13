@@ -1,4 +1,4 @@
-"""Orchestrates discovery, parallel signal collection, classification, and trust verification."""
+"""Orchestrates discovery, two-stage signal collection, classification, and reconciliation."""
 
 from __future__ import annotations
 
@@ -14,13 +14,16 @@ from scanwifi.collectors import (
     OuiSignalCollector,
     PortBannerCollector,
     SsdpSignalCollector,
+    WsDiscoveryCollector,
 )
 from scanwifi.config import ScanConfig
-from scanwifi.discovery import HybridDiscoveryProvider, detect_network_context
+from scanwifi.discovery import HybridDiscoveryProvider, detect_network_context, read_arp_table
+from scanwifi.discovery.active_sweep import _send_arp_windows_single
 from scanwifi.domain.interfaces import DiscoveryProvider, SignalCollector, TrustRepository
 from scanwifi.domain.models import (
     DeviceCategory,
     DeviceProfile,
+    HostCandidate,
     OSFamily,
     ScanReport,
     Signal,
@@ -77,13 +80,7 @@ class ScanOrchestrator:
     ) -> None:
         self.repository = repository
         self.discovery: DiscoveryProvider = discovery or HybridDiscoveryProvider()
-        self.collectors: list[SignalCollector] = collectors or [
-            OuiSignalCollector(),
-            MdnsSignalCollector(),
-            SsdpSignalCollector(),
-            NetbiosDnsCollector(),
-            PortBannerCollector(),
-        ]
+        self.custom_collectors = collectors
         self.classifier = classifier or DeviceClassifier()
 
     def _reconcile_trust(self, profile: DeviceProfile, config: ScanConfig) -> DeviceProfile:
@@ -164,7 +161,7 @@ class ScanOrchestrator:
         config: ScanConfig,
         sort_by: SortField = SortField.STATUS,
     ) -> ScanReport:
-        """Execute discovery, parallel signal collection, classification, and persistence."""
+        """Execute discovery, two-stage signal collection, classification, and persistence."""
         self.repository.initialize()
         started_at = datetime.now(UTC)
         context = detect_network_context(
@@ -173,17 +170,68 @@ class ScanOrchestrator:
         )
 
         hosts = await self.discovery.discover(context, config)
-        signal_batches = await asyncio.gather(
-            *(collector.collect(hosts, context, config) for collector in self.collectors)
-        )
-
+        hosts_by_ip: dict[str, HostCandidate] = {h.ip: h for h in hosts}
         signals_by_ip: dict[str, list[Signal]] = defaultdict(list)
-        for batch in signal_batches:
-            for sig in batch:
-                signals_by_ip[sig.ip].append(sig)
 
+        if self.custom_collectors is not None:
+            batches = await asyncio.gather(
+                *(collector.collect(hosts, context, config) for collector in self.custom_collectors)
+            )
+            for batch in batches:
+                for sig in batch:
+                    signals_by_ip[sig.ip].append(sig)
+        else:
+            # Stage 1: Multicast discovery/collectors (can discover extra sleeping hosts)
+            stage1: list[SignalCollector] = [
+                MdnsSignalCollector(),
+                SsdpSignalCollector(),
+                WsDiscoveryCollector(),
+            ]
+            stage1_batches = await asyncio.gather(
+                *(collector.collect(hosts, context, config) for collector in stage1)
+            )
+            extra_ips: set[str] = set()
+            for batch in stage1_batches:
+                for sig in batch:
+                    signals_by_ip[sig.ip].append(sig)
+                    if sig.ip not in hosts_by_ip:
+                        extra_ips.add(sig.ip)
+
+            if extra_ips:
+                arp_cache = read_arp_table(context.subnet_cidr)
+                for extra_ip in sorted(extra_ips, key=lambda x: ipaddress.IPv4Address(x)):
+                    mac = arp_cache.get(extra_ip) or await asyncio.to_thread(
+                        _send_arp_windows_single, extra_ip
+                    )
+                    hosts_by_ip[extra_ip] = HostCandidate(
+                        ip=extra_ip,
+                        mac=mac,
+                        is_gateway=(extra_ip == context.gateway_ip),
+                        is_local_host=(extra_ip == context.local_ip),
+                        discovery_sources=["multicast_discovery"],
+                    )
+
+            all_hosts = sorted(
+                hosts_by_ip.values(),
+                key=lambda h: ipaddress.IPv4Address(h.ip),
+            )
+
+            # Stage 2: Targeted per-host collectors across the full merged host list
+            stage2: list[SignalCollector] = [
+                OuiSignalCollector(),
+                NetbiosDnsCollector(),
+                PortBannerCollector(),
+            ]
+            stage2_batches = await asyncio.gather(
+                *(collector.collect(all_hosts, context, config) for collector in stage2)
+            )
+            for batch in stage2_batches:
+                for sig in batch:
+                    signals_by_ip[sig.ip].append(sig)
+
+        final_hosts = sorted(hosts_by_ip.values(), key=lambda h: ipaddress.IPv4Address(h.ip))
         profiles: list[DeviceProfile] = []
-        for host in hosts:
+        for host in final_hosts:
             profile = self.classifier.classify(host, signals_by_ip.get(host.ip, []))
             profile = self._reconcile_trust(profile, config)
             profiles.append(profile)

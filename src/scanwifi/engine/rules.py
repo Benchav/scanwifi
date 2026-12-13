@@ -4,6 +4,30 @@ from __future__ import annotations
 
 from scanwifi.domain.models import DeviceCategory, OSFamily
 
+TV_MANUFACTURERS: frozenset[str] = frozenset(
+    {
+        "lg",
+        "lg electronics",
+        "samsung",
+        "sony",
+        "rca",
+        "tcl",
+        "hisense",
+        "vizio",
+        "philips",
+        "sharp",
+        "insignia",
+        "onn",
+        "sanyo",
+        "jvc",
+        "element",
+        "westinghouse",
+        "toshiba",
+        "panasonic",
+        "skyworth",
+    }
+)
+
 APPLE_MODEL_PREFIXES: tuple[tuple[str, str, OSFamily, DeviceCategory], ...] = (
     ("iPhone17,", "iPhone 16 Series", OSFamily.IOS, DeviceCategory.PHONE),
     ("iPhone16,", "iPhone 15 Series", OSFamily.IOS, DeviceCategory.PHONE),
@@ -26,7 +50,7 @@ APPLE_MODEL_PREFIXES: tuple[tuple[str, str, OSFamily, DeviceCategory], ...] = (
 )
 
 PORT_SIGNATURES: dict[int, tuple[OSFamily | None, int, DeviceCategory | None, int, str]] = {
-    62078: (OSFamily.IOS, 75, DeviceCategory.PHONE, 55, "Puerto Apple lockdownd (62078)"),
+    62078: (OSFamily.IOS, 80, DeviceCategory.PHONE, 60, "Puerto Apple lockdownd (62078)"),
     3389: (OSFamily.WINDOWS, 60, DeviceCategory.PC_LAPTOP, 45, "Puerto RDP Windows (3389)"),
     5985: (OSFamily.WINDOWS, 60, DeviceCategory.PC_LAPTOP, 40, "Puerto WinRM Windows (5985)"),
     5357: (OSFamily.WINDOWS, 45, DeviceCategory.PC_LAPTOP, 30, "Puerto WSDAPI Windows (5357)"),
@@ -34,7 +58,7 @@ PORT_SIGNATURES: dict[int, tuple[OSFamily | None, int, DeviceCategory | None, in
     5555: (OSFamily.ANDROID, 65, DeviceCategory.TV_BOX, 30, "Puerto Android ADB (5555)"),
     8008: (OSFamily.ANDROID, 25, DeviceCategory.TV_BOX, 45, "Servicio Google Cast (8008)"),
     8009: (OSFamily.ANDROID, 25, DeviceCategory.TV_BOX, 45, "Servicio Google Cast TLS (8009)"),
-    7000: (OSFamily.IOS, 25, DeviceCategory.TV_BOX, 25, "Puerto AirPlay (7000)"),
+    7000: (None, 0, DeviceCategory.TV, 25, "Puerto AirPlay 2 (7000)"),
     9100: (OSFamily.EMBEDDED, 35, DeviceCategory.PRINTER, 80, "Puerto impresion JetDirect (9100)"),
     631: (OSFamily.EMBEDDED, 20, DeviceCategory.PRINTER, 65, "Servicio impresion IPP (631)"),
     515: (OSFamily.EMBEDDED, 25, DeviceCategory.PRINTER, 65, "Servicio impresion LPD (515)"),
@@ -56,6 +80,7 @@ KEYWORD_RULES: tuple[
         "Apple",
     ),
     (("apple tv", "appletv"), OSFamily.IOS, 65, DeviceCategory.TV_BOX, 80, "Apple"),
+    (("roku",), OSFamily.EMBEDDED, 60, DeviceCategory.TV, 50, None),
     (
         (
             "chromecast",
@@ -67,7 +92,6 @@ KEYWORD_RULES: tuple[
             "fire tv",
             "tvbox",
             "tv box",
-            "roku",
         ),
         OSFamily.ANDROID,
         55,
@@ -76,17 +100,7 @@ KEYWORD_RULES: tuple[
         None,
     ),
     (
-        (
-            "webos",
-            "tizen",
-            "bravia",
-            "smarttv",
-            "smart tv",
-            "samsung tv",
-            "lg tv",
-            "hisense",
-            "tcl",
-        ),
+        ("webos", "tizen", "bravia", "smarttv", "smart tv", "samsung tv", "lg tv", "hisense", "tcl"),
         OSFamily.EMBEDDED,
         35,
         DeviceCategory.TV,
@@ -113,19 +127,7 @@ KEYWORD_RULES: tuple[
         None,
     ),
     (
-        (
-            "galaxy",
-            "redmi",
-            "poco",
-            "xiaomi",
-            "moto g",
-            "motorola",
-            "pixel",
-            "oneplus",
-            "oppo",
-            "realme",
-            "huawei",
-        ),
+        ("galaxy", "redmi", "poco", "xiaomi", "moto g", "motorola", "pixel", "oneplus", "oppo", "realme", "huawei"),
         OSFamily.ANDROID,
         65,
         DeviceCategory.PHONE,
@@ -141,17 +143,7 @@ KEYWORD_RULES: tuple[
         None,
     ),
     (
-        (
-            "ubuntu",
-            "debian",
-            "fedora",
-            "arch",
-            "raspberry",
-            "raspbian",
-            "proxmox",
-            "synology",
-            "truenas",
-        ),
+        ("ubuntu", "debian", "fedora", "arch", "raspberry", "raspbian", "proxmox", "synology", "truenas"),
         OSFamily.LINUX,
         65,
         DeviceCategory.NAS_SERVER,
@@ -167,7 +159,7 @@ KEYWORD_RULES: tuple[
         None,
     ),
     (
-        ("hikvision", "dahua", "reolink", "tapo", "ezviz", "ipcam"),
+        ("hikvision", "dahua", "reolink", "tapo", "ezviz", "ipcam", "onvif"),
         OSFamily.EMBEDDED,
         55,
         DeviceCategory.CAMERA,
@@ -175,7 +167,7 @@ KEYWORD_RULES: tuple[
         None,
     ),
     (
-        ("router", "gateway", "mikrotik", "openwrt", "ubiquiti", "unifi", "archer", "deco"),
+        ("router", "gateway", "docsis", "hitron", "arris", "mikrotik", "openwrt", "ubiquiti", "unifi", "archer", "deco"),
         OSFamily.EMBEDDED,
         45,
         DeviceCategory.ROUTER_AP,
@@ -201,7 +193,8 @@ VENDOR_PRIORS: dict[str, tuple[OSFamily | None, int, DeviceCategory | None, int]
     "Huawei": (OSFamily.ANDROID, 25, DeviceCategory.PHONE, 20),
     "Samsung": (OSFamily.ANDROID, 15, DeviceCategory.PHONE, 10),
     "LG Electronics": (OSFamily.EMBEDDED, 20, DeviceCategory.TV, 30),
-    "Roku": (OSFamily.EMBEDDED, 45, DeviceCategory.TV_BOX, 65),
+    "RCA": (OSFamily.EMBEDDED, 30, DeviceCategory.TV, 50),
+    "Roku": (OSFamily.EMBEDDED, 55, DeviceCategory.TV_BOX, 55),
     "Epson": (OSFamily.EMBEDDED, 35, DeviceCategory.PRINTER, 60),
     "Brother": (OSFamily.EMBEDDED, 35, DeviceCategory.PRINTER, 60),
     "Canon": (OSFamily.EMBEDDED, 35, DeviceCategory.PRINTER, 55),

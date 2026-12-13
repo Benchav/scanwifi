@@ -1,4 +1,4 @@
-"""Hybrid L2/L3 discovery using Windows SendARP, OS ARP cache, TCP/ICMP wakeup, and optional Scapy."""
+"""Hybrid L2/L3 discovery using Windows SendARP, ARP cache, TCP/ICMP wakeup, and optional Scapy."""
 
 from __future__ import annotations
 

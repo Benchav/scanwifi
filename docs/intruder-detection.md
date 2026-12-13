@@ -7,7 +7,8 @@ El modulo de validacion contrasta cada dispositivo descubierto en el escaneo con
 | Estado | Significado | Criterio de asignacion |
 | :--- | :--- | :--- |
 | `AUTORIZADO` | Dispositivo real validado | Es el equipo local que ejecuta el escaner, o su MAC esta registrada con `trusted=1` y coincide con el perfil esperado. |
-| `INTRUSO` | Dispositivo no reconocido o bloqueado | MAC no registrada en `known_devices`, dispositivo sin MAC resuelta, o MAC marcada explicitamente con `--block`. |
+| `SIN VALIDAR` | Pendiente de revision inicial | Aparece cuando el inventario (`known_devices`) aun esta vacio porque todavia no se ha ejecutado `baseline` o `trust`. |
+| `INTRUSO` | Dispositivo no reconocido o bloqueado | Con inventario activo, toda MAC no registrada en `known_devices`, sin MAC resuelta, o marcada con `--block`. |
 | `SOSPECHOSO` | Anomalia o posible rotacion de MAC | MAC registrada pero con cambio de OS/categoria esperada, o MAC aleatoria (`LAA`) cuya huella L7 coincide con un dispositivo conocido. |
 | `GATEWAY` | Puerta de enlace sin enrolar | Router detectado como default gateway que aun no ha sido confirmado con `trust` o `baseline`. |
 

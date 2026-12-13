@@ -1,8 +1,9 @@
-"""NetBIOS Node Status (UDP/137) and reverse DNS collector."""
+"""NetBIOS Node Status (UDP/137), LLMNR/mDNS Reverse PTR, and reverse DNS collector."""
 
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import socket
 import struct
 
@@ -11,15 +12,15 @@ from scanwifi.domain.models import HostCandidate, NetworkContext, Signal, Signal
 
 # NetBIOS wildcard query (*) for NBSTAT (type 0x0021, class IN 0x0001)
 NBSTAT_PACKET = (
-    b"\xa2\x48"  # Transaction ID
-    b"\x00\x00"  # Flags: standard query
-    b"\x00\x01"  # Questions: 1
-    b"\x00\x00"  # Answer RRs
-    b"\x00\x00"  # Authority RRs
-    b"\x00\x00"  # Additional RRs
-    b"\x20CKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\x00"  # Encoded '*'
-    b"\x00\x21"  # Type: NBSTAT
-    b"\x00\x01"  # Class: IN
+    b"\xa2\x48"
+    b"\x00\x00"
+    b"\x00\x01"
+    b"\x00\x00"
+    b"\x00\x00"
+    b"\x00\x00"
+    b"\x20CKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\x00"
+    b"\x00\x21"
+    b"\x00\x01"
 )
 
 
@@ -27,7 +28,6 @@ def parse_nbstat_response(data: bytes) -> tuple[str | None, str | None]:
     """Extract (machine_name, workgroup) from a raw NetBIOS NBSTAT UDP response."""
     if len(data) < 57:
         return None, None
-    # Header (12) + Query name (34) + Type/Class (4) + TTL (4) + DataLen (2) = 56
     try:
         num_names = data[56]
     except IndexError:
@@ -58,7 +58,79 @@ def parse_nbstat_response(data: bytes) -> tuple[str | None, str | None]:
     return machine_name, workgroup
 
 
-def _query_nbstat_sync(ip: str, timeout: float = 0.45) -> tuple[str | None, str | None]:
+def _build_ptr_query(ip: str, tx_id: int = 0x1234) -> bytes:
+    """Build a standard DNS/mDNS/LLMNR PTR query for `<rev_ip>.in-addr.arpa`."""
+    rev = ipaddress.IPv4Address(ip).reverse_pointer
+    header = struct.pack(">HHHHHH", tx_id, 0x0000, 1, 0, 0, 0)
+    qname = b"".join(bytes([len(lbl)]) + lbl.encode("ascii") for lbl in rev.split(".")) + b"\x00"
+    return header + qname + struct.pack(">HH", 12, 1)  # QTYPE=PTR(12), QCLASS=IN(1)
+
+
+def _read_dns_name(data: bytes, offset: int) -> tuple[str, int]:
+    """Decode a DNS wire-format name supporting pointer compression."""
+    labels: list[str] = []
+    jumped = False
+    end_offset = offset
+    seen_offsets: set[int] = set()
+
+    while offset < len(data):
+        if offset in seen_offsets:
+            break
+        seen_offsets.add(offset)
+        length = data[offset]
+        if length == 0:
+            if not jumped:
+                end_offset = offset + 1
+            break
+        if (length & 0xC0) == 0xC0:
+            if offset + 1 >= len(data):
+                break
+            ptr = ((length & 0x3F) << 8) | data[offset + 1]
+            if not jumped:
+                end_offset = offset + 2
+            offset = ptr
+            jumped = True
+            continue
+        offset += 1
+        labels.append(data[offset : offset + length].decode("utf-8", errors="ignore"))
+        offset += length
+        if not jumped:
+            end_offset = offset
+
+    return ".".join(labels), end_offset
+
+
+def parse_ptr_response(data: bytes) -> str | None:
+    """Extract the target hostname from a DNS/mDNS/LLMNR PTR response packet."""
+    if len(data) < 12:
+        return None
+    qdcount, ancount = struct.unpack(">HH", data[4:8])
+    if ancount < 1:
+        return None
+    offset = 12
+    for _ in range(qdcount):
+        _, offset = _read_dns_name(data, offset)
+        offset += 4
+    for _ in range(ancount):
+        if offset >= len(data):
+            break
+        _, offset = _read_dns_name(data, offset)
+        if offset + 10 > len(data):
+            break
+        rtype, _, _, rdlength = struct.unpack(">HHIH", data[offset : offset + 10])
+        offset += 10
+        if rtype == 12 and offset + rdlength <= len(data):
+            target, _ = _read_dns_name(data, offset)
+            cleaned = target.strip().rstrip(".")
+            if cleaned.endswith(".local"):
+                cleaned = cleaned[:-6]
+            if cleaned:
+                return cleaned
+        offset += rdlength
+    return None
+
+
+def _query_nbstat_sync(ip: str, timeout: float = 0.35) -> tuple[str | None, str | None]:
     """Send a single UDP/137 NetBIOS Node Status request synchronously."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
@@ -68,6 +140,20 @@ def _query_nbstat_sync(ip: str, timeout: float = 0.45) -> tuple[str | None, str 
         return parse_nbstat_response(data)
     except OSError:
         return None, None
+    finally:
+        sock.close()
+
+
+def _query_unicast_ptr_sync(ip: str, port: int, timeout: float = 0.35) -> str | None:
+    """Send a direct unicast mDNS (5353) or LLMNR (5355) PTR query to the target host."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.settimeout(timeout)
+        sock.sendto(_build_ptr_query(ip, tx_id=0 if port == 5353 else 0x4321), (ip, port))
+        data, _ = sock.recvfrom(1024)
+        return parse_ptr_response(data)
+    except OSError:
+        return None
     finally:
         sock.close()
 
@@ -85,7 +171,7 @@ def _reverse_dns_sync(ip: str) -> str | None:
 
 
 class NetbiosDnsCollector:
-    """Collects Windows/Samba NetBIOS names and reverse DNS hostnames."""
+    """Collects Windows/Samba NetBIOS names, LLMNR/mDNS direct PTRs, and reverse DNS."""
 
     name = "netbios_dns"
 
@@ -95,7 +181,7 @@ class NetbiosDnsCollector:
         context: NetworkContext,
         config: ScanConfig,
     ) -> list[Signal]:
-        """Query PTR and NetBIOS names concurrently across discovered hosts."""
+        """Query NetBIOS, direct mDNS/LLMNR PTR, and system rDNS concurrently."""
         del context
         if not config.enable_netbios:
             return []
@@ -103,7 +189,8 @@ class NetbiosDnsCollector:
         semaphore = asyncio.Semaphore(config.probe_concurrency)
         signals: list[Signal] = []
 
-        async def inspect_host(ip: str) -> None:
+        async def inspect_host(host: HostCandidate) -> None:
+            ip = host.ip
             async with semaphore:
                 nb_name, workgroup = await asyncio.to_thread(_query_nbstat_sync, ip)
                 if nb_name:
@@ -126,7 +213,36 @@ class NetbiosDnsCollector:
                         )
                     )
 
-                rdns = await asyncio.to_thread(_reverse_dns_sync, ip)
+                # Direct LLMNR (5355) and unicast mDNS (5353) PTR queries
+                llmnr_name = await asyncio.to_thread(_query_unicast_ptr_sync, ip, 5355)
+                if llmnr_name:
+                    signals.append(
+                        Signal(
+                            ip=ip,
+                            source=SignalType.LLMNR,
+                            key="hostname",
+                            value=llmnr_name,
+                        )
+                    )
+
+                mdns_ptr_name = await asyncio.to_thread(_query_unicast_ptr_sync, ip, 5353)
+                if mdns_ptr_name:
+                    signals.append(
+                        Signal(
+                            ip=ip,
+                            source=SignalType.MDNS,
+                            key="hostname",
+                            value=mdns_ptr_name,
+                        )
+                    )
+
+                try:
+                    rdns = await asyncio.wait_for(
+                        asyncio.to_thread(_reverse_dns_sync, ip),
+                        timeout=0.8,
+                    )
+                except TimeoutError:
+                    rdns = None
                 if rdns:
                     signals.append(
                         Signal(
@@ -137,5 +253,5 @@ class NetbiosDnsCollector:
                         )
                     )
 
-        await asyncio.gather(*(inspect_host(h.ip) for h in hosts))
+        await asyncio.gather(*(inspect_host(h) for h in hosts))
         return signals

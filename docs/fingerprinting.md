@@ -20,10 +20,14 @@ Envia paquetes multicast `M-SEARCH` a `239.255.255.250:1900`, obtiene la URL `LO
 - `<modelName>` y `<modelNumber>` (ej. `OLED55C2PSA`).
 - `<friendlyName>`, `<deviceType>` (`MediaRenderer`, `InternetGatewayDevice`, `Printer`) y `<UDN>`.
 
-### 4. NetBIOS NBSTAT y rDNS (`netbios_dns_collector.py`)
-Envia consultas UDP puerto `137` (Node Status Request) construidas en Python puro para obtener nombres de equipo Windows/Samba y grupo de trabajo, complementando con resolucion DNS inversa (`PTR`).
+### 4. NetBIOS NBSTAT, LLMNR, mDNS PTR y rDNS (`netbios_dns_collector.py`)
+Envia consultas UDP puerto `137` (Node Status Request), consultas directas unicast LLMNR (`5355`) y mDNS PTR (`5353`) para `<ip_inversa>.in-addr.arpa`, ademas de resolucion DNS inversa (`PTR`), obteniendo nombres reales de equipos Windows, Samba, macOS y moviles.
 
-### 5. Sondeo de puertos TCP, banners y TTL (`port_banner_collector.py`)
+### 5. WS-Discovery (`ws_discovery_collector.py`) y SNMP (`snmp_collector.py`)
+- **WS-Discovery (UDP multicast `3702`):** detecta impresoras WSD, equipos Windows y camaras IP ONVIF.
+- **SNMPv1 (`public`, UDP `161`):** consulta los OIDs `sysDescr` y `sysName` en impresoras de red, switches y routers para extraer modelo y firmware sin dependencias pesadas.
+
+### 6. Sondeo de puertos TCP, banners, titulos HTTP y TTL (`port_banner_collector.py`)
 Evalua puertos de alta senal con tiempos de espera cortos (`0.45s`):
 - `62078` (Apple `lockdownd`): indicador fuerte de dispositivo movil iOS.
 - `3389` (RDP), `5985` (WinRM), `5357` (WSDAPI), `445` (SMB): indicadores de Windows.

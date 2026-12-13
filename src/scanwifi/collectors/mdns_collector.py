@@ -14,6 +14,7 @@ from scanwifi.config import ScanConfig
 from scanwifi.domain.models import HostCandidate, NetworkContext, Signal, SignalType
 
 MDNS_SERVICE_TYPES = [
+    "_services._dns-sd._udp.local.",
     "_airplay._tcp.local.",
     "_raop._tcp.local.",
     "_companion-link._tcp.local.",
@@ -25,12 +26,15 @@ MDNS_SERVICE_TYPES = [
     "_ipps._tcp.local.",
     "_printer._tcp.local.",
     "_pdl-datastream._tcp.local.",
+    "_uscan._tcp.local.",
+    "_scanner._tcp.local.",
     "_smb._tcp.local.",
     "_ssh._tcp.local.",
     "_workstation._tcp.local.",
     "_device-info._tcp.local.",
     "_http._tcp.local.",
     "_hap._tcp.local.",
+    "_matter._tcp.local.",
     "_esphomelib._tcp.local.",
     "_sonos._tcp.local.",
     "_spotify-connect._tcp.local.",
@@ -92,6 +96,8 @@ class MdnsSignalCollector:
         ) -> None:
             del zeroconf
             if state_change in (ServiceStateChange.Added, ServiceStateChange.Updated):
+                if service_type == "_services._dns-sd._udp.local.":
+                    return
                 pair = (service_type, name)
                 if pair not in seen_pairs:
                     seen_pairs.add(pair)
@@ -109,10 +115,10 @@ class MdnsSignalCollector:
             await asyncio.sleep(config.effective_mdns_sec())
 
             async def inspect_service(service_type: str, name: str) -> None:
-                if azc is None:
+                if azc is None or service_type == "_services._dns-sd._udp.local.":
                     return
-                info = AsyncServiceInfo(service_type, name)
                 try:
+                    info = AsyncServiceInfo(service_type, name)
                     loaded = await info.async_request(azc.zeroconf, 900)
                 except Exception:
                     return

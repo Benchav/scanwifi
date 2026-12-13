@@ -23,7 +23,9 @@ from scanwifi.engine.rules import (
     PORT_SIGNATURES,
     TV_MANUFACTURERS,
     VENDOR_PRIORS,
+    normalize_vendor_key,
     resolve_apple_model,
+    shorten_vendor_display,
 )
 
 
@@ -50,7 +52,7 @@ def _read_local_hardware_info() -> tuple[OSFamily, str | None, str | None, str |
                 mfg_val, _ = winreg.QueryValueEx(key, "SystemManufacturer")
                 prod_val, _ = winreg.QueryValueEx(key, "SystemProductName")
                 if isinstance(mfg_val, str) and mfg_val.strip():
-                    brand = mfg_val.strip()
+                    brand = shorten_vendor_display(mfg_val.strip())
                 if isinstance(prod_val, str) and prod_val.strip():
                     model = prod_val.strip()
         except OSError:
@@ -75,6 +77,7 @@ class DeviceClassifier:
         services: set[str] = set()
         udn_hint: str | None = None
         integrator_hint: str | None = None
+        ttl_hint: int | None = host.ttl
         mac_randomized = is_randomized_mac(host.mac)
 
         def record_evidence(source: str, detail: str, weight: int) -> None:
@@ -116,16 +119,18 @@ class DeviceClassifier:
                     mac_randomized = True
                     record_evidence("oui", "MAC aleatoria/privada (bit LAA activo)", 0)
                 elif sig.key == "vendor":
-                    brand_candidates.append((40, sig.value))
-                    if sig.value in VENDOR_PRIORS:
-                        os_f, os_w, cat_f, cat_w = VENDOR_PRIORS[sig.value]
-                        add_os(os_f, os_w, "oui", f"Fabricante OUI: {sig.value}")
-                        add_cat(cat_f, cat_w, "oui", f"Fabricante OUI: {sig.value}")
+                    canonical = normalize_vendor_key(sig.value)
+                    display_brand = shorten_vendor_display(sig.value)
+                    brand_candidates.append((40, display_brand))
+                    if canonical in VENDOR_PRIORS:
+                        os_f, os_w, cat_f, cat_w = VENDOR_PRIORS[canonical]
+                        add_os(os_f, os_w, "oui", f"Fabricante OUI: {display_brand}")
+                        add_cat(cat_f, cat_w, "oui", f"Fabricante OUI: {display_brand}")
 
             elif sig.source == SignalType.MDNS:
                 if sig.key == "service":
                     services.add(sig.value)
-                    if sig.value in ("_ipp", "_ipps", "_printer", "_pdl-datastream"):
+                    if sig.value in ("_ipp", "_ipps", "_printer", "_pdl-datastream", "_uscan"):
                         add_cat(
                             DeviceCategory.PRINTER,
                             85,
@@ -151,7 +156,6 @@ class DeviceClassifier:
                         add_cat(DeviceCategory.PHONE, 55, "mdns", "Dispositivo movil Apple")
                         brand_candidates.append((85, "Apple"))
                     elif sig.value in ("_airplay", "_raop"):
-                        # AirPlay 2 is supported by Smart TVs (LG, Samsung, Roku) and Apple TV
                         add_cat(DeviceCategory.TV, 25, "mdns", f"Receptor AirPlay ({sig.value})")
                     elif sig.value == "_companion-link":
                         brand_candidates.append((70, "Apple"))
@@ -162,17 +166,18 @@ class DeviceClassifier:
                         add_os(OSFamily.EMBEDDED, 65, "mdns", "Firmware ESPHome IoT")
                         add_cat(DeviceCategory.IOT, 80, "mdns", "Dispositivo domotico ESPHome")
                 elif sig.key == "hostname":
-                    hostname_candidates.append((90, sig.value))
-                elif sig.key == "friendly_name":
                     hostname_candidates.append((92, sig.value))
+                elif sig.key == "friendly_name":
+                    hostname_candidates.append((94, sig.value))
                 elif sig.key == "manufacturer":
-                    brand_candidates.append((90, sig.value))
-                    if sig.value.lower() in TV_MANUFACTURERS:
+                    display_brand = shorten_vendor_display(sig.value)
+                    brand_candidates.append((90, display_brand))
+                    if normalize_vendor_key(sig.value).lower() in TV_MANUFACTURERS:
                         add_cat(
                             DeviceCategory.TV,
                             55,
                             "mdns",
-                            f"Fabricante TV en mDNS: {sig.value}",
+                            f"Fabricante TV en mDNS: {display_brand}",
                         )
                 elif sig.key == "integrator":
                     integrator_hint = sig.value
@@ -193,13 +198,14 @@ class DeviceClassifier:
 
             elif sig.source == SignalType.SSDP:
                 if sig.key == "manufacturer":
-                    brand_candidates.append((95, sig.value))
-                    if sig.value.lower() in TV_MANUFACTURERS:
+                    display_brand = shorten_vendor_display(sig.value)
+                    brand_candidates.append((95, display_brand))
+                    if normalize_vendor_key(sig.value).lower() in TV_MANUFACTURERS:
                         add_cat(
                             DeviceCategory.TV,
                             45,
                             "ssdp",
-                            f"Fabricante TV UPnP: {sig.value}",
+                            f"Fabricante TV UPnP: {display_brand}",
                         )
                 elif sig.key == "model_name":
                     model_candidates.append((95, sig.value))
@@ -229,11 +235,7 @@ class DeviceClassifier:
                     if "print" in lower_wt:
                         add_cat(DeviceCategory.PRINTER, 80, "ws_discovery", "WSD PrintDeviceType")
                         add_os(OSFamily.EMBEDDED, 30, "ws_discovery", "Impresora WSD")
-                    elif (
-                        "networkvideotransmitter" in lower_wt
-                        or "device" in lower_wt
-                        and "onvif" in lower_wt
-                    ):
+                    elif "networkvideotransmitter" in lower_wt:
                         add_cat(DeviceCategory.CAMERA, 80, "ws_discovery", "Camara ONVIF")
                         add_os(OSFamily.EMBEDDED, 45, "ws_discovery", "Firmware camara ONVIF")
                     elif "computer" in lower_wt:
@@ -251,6 +253,18 @@ class DeviceClassifier:
                     hostname_candidates.append((95, sig.value))
                     add_os(OSFamily.WINDOWS, 45, "netbios", f"Nombre NetBIOS: {sig.value}")
                     add_cat(DeviceCategory.PC_LAPTOP, 35, "netbios", "Responde NetBIOS NBSTAT")
+
+            elif sig.source == SignalType.LLMNR:
+                if sig.key == "hostname":
+                    hostname_candidates.append((93, sig.value))
+                    add_os(OSFamily.WINDOWS, 35, "llmnr", f"Nombre LLMNR: {sig.value}")
+
+            elif sig.source == SignalType.SNMP:
+                if sig.key == "hostname":
+                    hostname_candidates.append((94, sig.value))
+                elif sig.key == "sys_descr":
+                    services.add(sig.value)
+                    record_evidence("snmp", f"sysDescr: {sig.value}", 50)
 
             elif sig.source == SignalType.RDNS:
                 if sig.key == "hostname":
@@ -273,22 +287,15 @@ class DeviceClassifier:
                         add_os(OSFamily.WINDOWS, 55, "banner", f"Banner HTTP Windows: {sig.value}")
 
             elif sig.source == SignalType.TTL:
-                ttl_val = int(sig.value)
-                if 100 <= ttl_val <= 128:
-                    add_os(OSFamily.WINDOWS, 30, "ttl", f"TTL={ttl_val} (patron Windows ~128)")
-                elif 40 <= ttl_val <= 64:
-                    add_os(
-                        OSFamily.LINUX,
-                        15,
-                        "ttl",
-                        f"TTL={ttl_val} (patron Unix/Linux/Android/iOS ~64)",
-                    )
-                elif ttl_val > 200:
+                ttl_hint = int(sig.value)
+                if 100 <= ttl_hint <= 128:
+                    add_os(OSFamily.WINDOWS, 30, "ttl", f"TTL={ttl_hint} (patron Windows ~128)")
+                elif ttl_hint > 200:
                     add_os(
                         OSFamily.EMBEDDED,
                         25,
                         "ttl",
-                        f"TTL={ttl_val} (patron equipo de red ~255)",
+                        f"TTL={ttl_hint} (patron equipo de red ~255)",
                     )
 
         if hostname_candidates:
@@ -320,6 +327,24 @@ class DeviceClassifier:
         ):
             add_cat(DeviceCategory.TV, 55, "heuristic", "Smart TV con Google Cast")
 
+        # TTL=64 disambiguation: Android/iOS/macOS/Linux all use TTL=64
+        if ttl_hint is not None and 40 <= ttl_hint <= 64 and not os_scores:
+            if mac_randomized and not open_ports:
+                add_os(
+                    OSFamily.MOBILE,
+                    35,
+                    "heuristic",
+                    f"TTL={ttl_hint} + MAC aleatoria sin puertos de servidor (movil Android/iOS)",
+                )
+                add_cat(
+                    DeviceCategory.PHONE,
+                    35,
+                    "heuristic",
+                    "Dispositivo movil con direccion Wi-Fi privada",
+                )
+            elif 22 in open_ports:
+                add_os(OSFamily.LINUX, 30, "ttl", f"TTL={ttl_hint} + SSH (22)")
+
         best_os = (
             max(os_scores.items(), key=lambda item: item[1])[0] if os_scores else OSFamily.UNKNOWN
         )
@@ -341,11 +366,12 @@ class DeviceClassifier:
             confidence = ConfidenceLevel.LOW
 
         if mac_randomized and best_os == OSFamily.UNKNOWN and best_cat == DeviceCategory.UNKNOWN:
+            best_os = OSFamily.MOBILE
             best_cat = DeviceCategory.PHONE
             record_evidence(
                 "heuristic",
-                "MAC aleatoria sin servicios abiertos: probable telefono movil en reposo",
-                15,
+                "MAC aleatoria sin servicios abiertos: probable telefono movil",
+                20,
             )
 
         evidence = [

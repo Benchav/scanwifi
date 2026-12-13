@@ -13,6 +13,7 @@ from scanwifi.collectors import (
     NetbiosDnsCollector,
     OuiSignalCollector,
     PortBannerCollector,
+    SnmpSignalCollector,
     SsdpSignalCollector,
     WsDiscoveryCollector,
 )
@@ -35,8 +36,9 @@ from scanwifi.engine.classifier import DeviceClassifier
 STATUS_ORDER = {
     TrustStatus.INTRUDER: 0,
     TrustStatus.SUSPICIOUS: 1,
-    TrustStatus.AUTHORIZED: 2,
-    TrustStatus.GATEWAY: 3,
+    TrustStatus.UNVERIFIED: 2,
+    TrustStatus.AUTHORIZED: 3,
+    TrustStatus.GATEWAY: 4,
 }
 
 
@@ -83,7 +85,12 @@ class ScanOrchestrator:
         self.custom_collectors = collectors
         self.classifier = classifier or DeviceClassifier()
 
-    def _reconcile_trust(self, profile: DeviceProfile, config: ScanConfig) -> DeviceProfile:
+    def _reconcile_trust(
+        self,
+        profile: DeviceProfile,
+        config: ScanConfig,
+        has_baseline: bool,
+    ) -> DeviceProfile:
         """Compare a classified DeviceProfile against the SQLite trust baseline."""
         if profile.is_local_host:
             profile.trust_status = TrustStatus.AUTHORIZED
@@ -147,6 +154,11 @@ class ScanOrchestrator:
             profile.trust_note = "Puerta de enlace (ejecuta `scanwifi trust` para fijar MAC)"
             return profile
 
+        if not has_baseline:
+            profile.trust_status = TrustStatus.UNVERIFIED
+            profile.trust_note = "Sin inventario base; ejecuta `baseline` o `trust` para validar"
+            return profile
+
         profile.trust_status = TrustStatus.INTRUDER
         if profile.mac_randomized:
             profile.trust_note = "MAC aleatoria no registrada en inventario"
@@ -163,6 +175,7 @@ class ScanOrchestrator:
     ) -> ScanReport:
         """Execute discovery, two-stage signal collection, classification, and persistence."""
         self.repository.initialize()
+        has_baseline = len(self.repository.list_all()) > 0
         started_at = datetime.now(UTC)
         context = detect_network_context(
             subnet_override=config.subnet,
@@ -181,7 +194,6 @@ class ScanOrchestrator:
                 for sig in batch:
                     signals_by_ip[sig.ip].append(sig)
         else:
-            # Stage 1: Multicast discovery/collectors (can discover extra sleeping hosts)
             stage1: list[SignalCollector] = [
                 MdnsSignalCollector(),
                 SsdpSignalCollector(),
@@ -216,10 +228,10 @@ class ScanOrchestrator:
                 key=lambda h: ipaddress.IPv4Address(h.ip),
             )
 
-            # Stage 2: Targeted per-host collectors across the full merged host list
             stage2: list[SignalCollector] = [
                 OuiSignalCollector(),
                 NetbiosDnsCollector(),
+                SnmpSignalCollector(),
                 PortBannerCollector(),
             ]
             stage2_batches = await asyncio.gather(
@@ -233,7 +245,7 @@ class ScanOrchestrator:
         profiles: list[DeviceProfile] = []
         for host in final_hosts:
             profile = self.classifier.classify(host, signals_by_ip.get(host.ip, []))
-            profile = self._reconcile_trust(profile, config)
+            profile = self._reconcile_trust(profile, config, has_baseline=has_baseline)
             profiles.append(profile)
 
         sorted_profiles = sort_devices(profiles, sort_by)

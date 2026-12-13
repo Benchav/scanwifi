@@ -274,3 +274,79 @@ def resolve_apple_model(code: str) -> tuple[str, OSFamily, DeviceCategory] | Non
         if cleaned.startswith(prefix):
             return f"{label} ({cleaned})", os_fam, category
     return None
+
+
+VENDOR_ALIAS_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("samsung", "Samsung"),
+    ("apple", "Apple"),
+    ("xiaomi", "Xiaomi"),
+    ("google", "Google"),
+    ("motorola", "Motorola"),
+    ("oneplus", "OnePlus"),
+    ("huawei", "Huawei"),
+    ("lg electronics", "LG Electronics"),
+    ("roku", "Roku"),
+    ("epson", "Epson"),
+    ("seiko epson", "Epson"),
+    ("brother", "Brother"),
+    ("canon", "Canon"),
+    ("tp-link", "TP-Link"),
+    ("ubiquiti", "Ubiquiti"),
+    ("mikrotik", "MikroTik"),
+    ("netgear", "Netgear"),
+    ("arris", "Arris"),
+    ("technicolor", "Technicolor"),
+    ("d-link", "D-Link"),
+    ("cisco", "Cisco-Linksys"),
+    ("linksys", "Cisco-Linksys"),
+    ("raspberry pi", "Raspberry Pi"),
+    ("synology", "Synology"),
+    ("espressif", "Espressif"),
+    ("tuya", "Tuya Smart"),
+    ("philips", "Philips Hue"),
+    ("sonos", "Sonos"),
+    ("hikvision", "Hikvision"),
+    ("dahua", "Dahua"),
+    ("nintendo", "Nintendo"),
+    ("sony interactive", "Sony PlayStation"),
+    ("dell", "Dell"),
+    ("lenovo", "Lenovo"),
+    ("hewlett", "HP"),
+    ("hp inc", "HP"),
+    ("asus", "Asus"),
+    ("intel", "Intel"),
+    ("realtek", "Realtek"),
+)
+
+
+def normalize_vendor_key(raw_vendor: str) -> str:
+    """Map verbose Wireshark/IEEE legal company names to canonical VENDOR_PRIORS keys."""
+    lowered = raw_vendor.strip().lower()
+    for token, canonical in VENDOR_ALIAS_PREFIXES:
+        if token in lowered:
+            return canonical
+    return raw_vendor.strip()
+
+
+def shorten_vendor_display(raw_vendor: str) -> str:
+    """Format verbose OUI vendor names concisely for clean table rendering."""
+    canonical = normalize_vendor_key(raw_vendor)
+    if canonical != raw_vendor.strip():
+        return canonical
+    cleaned = raw_vendor.strip()
+    for suffix in (
+        " Co., Ltd.",
+        " Co.,Ltd.",
+        " Co.,Ltd",
+        " Co., Ltd",
+        " Corporation",
+        " Corp.",
+        " Inc.",
+        " Ltd.",
+        " Limited",
+        " Technology",
+        " Technologies",
+    ):
+        if cleaned.lower().endswith(suffix.lower()):
+            cleaned = cleaned[: -len(suffix)].strip(" ,.")
+    return cleaned or raw_vendor.strip()

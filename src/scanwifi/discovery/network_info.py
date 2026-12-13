@@ -38,9 +38,13 @@ def _detect_windows_gateway(local_ip: str) -> str | None:
             ["route", "print", "0.0.0.0"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="ignore",
             timeout=3,
             check=False,
         )
+        if not proc.stdout:
+            return None
         for line in proc.stdout.splitlines():
             parts = line.split()
             if len(parts) >= 5 and parts[0] == "0.0.0.0" and parts[1] == "0.0.0.0":
@@ -74,6 +78,8 @@ def _detect_posix_gateway() -> str | None:
             ["ip", "route", "show", "default"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="ignore",
             timeout=3,
             check=False,
         )
@@ -87,6 +93,8 @@ def _detect_posix_gateway() -> str | None:
             ["route", "-n", "get", "default"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="ignore",
             timeout=3,
             check=False,
         )

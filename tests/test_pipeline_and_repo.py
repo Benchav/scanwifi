@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -60,9 +61,34 @@ class _FakeCollector:
 
 
 def test_repository_crud_and_reconciliation(tmp_path: Path, monkeypatch) -> None:
+    fake_ctx = NetworkContext(
+        interface_name="Wi-Fi",
+        local_ip="192.168.1.10",
+        local_mac="00:14:22:01:02:03",
+        subnet_cidr="192.168.1.0/24",
+        gateway_ip="192.168.1.1",
+    )
+    monkeypatch.setattr(
+        "scanwifi.engine.pipeline.detect_network_context",
+        lambda subnet_override=None, interface_override=None: fake_ctx,
+    )
+
     db_file = tmp_path / "test.db"
     repo = SqliteTrustRepository(db_file)
     repo.initialize()
+
+    # First scan with empty baseline -> unknown non-gateway hosts are UNVERIFIED
+    empty_repo = SqliteTrustRepository(tmp_path / "empty.db")
+    empty_orch = ScanOrchestrator(
+        repository=empty_repo,
+        discovery=_FakeDiscovery(),
+        collectors=[_FakeCollector()],
+    )
+    first_report = asyncio.run(
+        empty_orch.run_scan(ScanConfig(db_path=tmp_path / "empty.db"), sort_by=SortField.STATUS)
+    )
+    assert first_report.intruder_count == 0
+    assert any(d.trust_status == TrustStatus.UNVERIFIED for d in first_report.devices)
 
     repo.upsert(
         TrustRecord(
@@ -77,26 +103,12 @@ def test_repository_crud_and_reconciliation(tmp_path: Path, monkeypatch) -> None
     assert repo.get_by_mac("a4-83-e7-44-55-66") is not None
     assert len(repo.list_all()) == 1
 
-    fake_ctx = NetworkContext(
-        interface_name="Wi-Fi",
-        local_ip="192.168.1.10",
-        local_mac="00:14:22:01:02:03",
-        subnet_cidr="192.168.1.0/24",
-        gateway_ip="192.168.1.1",
-    )
-    monkeypatch.setattr(
-        "scanwifi.engine.pipeline.detect_network_context",
-        lambda subnet_override=None, interface_override=None: fake_ctx,
-    )
-
     orchestrator = ScanOrchestrator(
         repository=repo,
         discovery=_FakeDiscovery(),
         collectors=[_FakeCollector()],
     )
     config = ScanConfig(db_path=db_file)
-
-    import asyncio
 
     report = asyncio.run(orchestrator.run_scan(config, sort_by=SortField.STATUS))
     assert report.total_devices == 4

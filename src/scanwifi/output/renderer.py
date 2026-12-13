@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 from rich.console import Console
@@ -19,6 +20,7 @@ from scanwifi.domain.models import (
 STATUS_STYLE = {
     TrustStatus.INTRUDER: "bold red",
     TrustStatus.SUSPICIOUS: "bold yellow",
+    TrustStatus.UNVERIFIED: "yellow",
     TrustStatus.AUTHORIZED: "green",
     TrustStatus.GATEWAY: "cyan",
 }
@@ -35,7 +37,13 @@ def render_scan_report(
     report: ScanReport,
     only_intruders: bool = False,
 ) -> None:
-    """Render summary header and ordered device table without truncating IPs or brands."""
+    """Render summary header, OS/category breakdown, and ordered device table."""
+    unverified_count = sum(1 for d in report.devices if d.trust_status == TrustStatus.UNVERIFIED)
+    os_counts = Counter(d.os_family.value for d in report.devices)
+    cat_counts = Counter(d.category.value for d in report.devices)
+    os_summary = ", ".join(f"{k}: {v}" for k, v in os_counts.most_common())
+    cat_summary = ", ".join(f"{k}: {v}" for k, v in cat_counts.most_common())
+
     summary_text = (
         f"Interfaz: [bold]{report.network.interface_name}[/bold] | "
         f"Subred: [bold]{report.network.subnet_cidr}[/bold] | "
@@ -43,8 +51,11 @@ def render_scan_report(
         f"Duracion: [bold]{report.duration_seconds:.2f}s[/bold]\n"
         f"Total: [bold]{report.total_devices}[/bold] | "
         f"Autorizados: [green]{report.authorized_count}[/green] | "
+        f"Sin validar: [yellow]{unverified_count}[/yellow] | "
         f"Sospechosos: [yellow]{report.suspicious_count}[/yellow] | "
-        f"Intrusos: [bold red]{report.intruder_count}[/bold red]"
+        f"Intrusos: [bold red]{report.intruder_count}[/bold red]\n"
+        f"[dim]SO:[/dim] {os_summary}\n"
+        f"[dim]Tipos:[/dim] {cat_summary}"
     )
     console.print(
         Panel(summary_text, title=f"Auditoria de Red - ID {report.scan_id}", expand=False)
@@ -65,10 +76,10 @@ def render_scan_report(
     table.add_column("Estado", no_wrap=True)
     table.add_column("IP", no_wrap=True)
     table.add_column("MAC", no_wrap=True)
-    table.add_column("Nombre", overflow="fold")
+    table.add_column("Nombre", min_width=12, no_wrap=True)
     table.add_column("SO", no_wrap=True)
     table.add_column("Tipo", no_wrap=True)
-    table.add_column("Marca / Modelo", overflow="fold")
+    table.add_column("Marca / Modelo", min_width=12)
     table.add_column("Conf.", no_wrap=True)
 
     has_unresolved_non_laa_brand = False
@@ -108,6 +119,17 @@ def render_scan_report(
     console.print(table)
     if any(d.mac_randomized for d in devices):
         console.print("[dim]* MAC aleatoria/privada (bit LAA activo).[/dim]")
+    if unverified_count > 0:
+        console.print(
+            "[yellow]Criterio:[/yellow] Aun no hay inventario base. "
+            "Ejecuta `.\\scanwifi.ps1 baseline` para aprobar tus dispositivos reales; "
+            "luego todo equipo nuevo se marcara como INTRUSO."
+        )
+    else:
+        console.print(
+            "[dim]Criterio: AUTORIZADO = MAC validada | SOSPECHOSO = cambio de perfil o LAA con "
+            "huella conocida | INTRUSO = MAC fuera del inventario.[/dim]"
+        )
     if has_unresolved_non_laa_brand and not Path("data/oui_cache.json").exists():
         console.print(
             "[dim]Sugerencia: ejecuta `.\\scanwifi.ps1 oui-update` "

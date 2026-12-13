@@ -1,8 +1,9 @@
-"""Hybrid L2/L3 discovery using Windows SendARP, ARP cache, TCP/ICMP wakeup, and optional Scapy."""
+"""Fast hybrid L2/L3 discovery using 128-thread Windows SendARP, ARP cache, and TCP/ICMP."""
 
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
 import ctypes
 import ipaddress
@@ -15,7 +16,6 @@ from scanwifi.config import ScanConfig
 from scanwifi.discovery.arp_table import normalize_mac, read_arp_table
 from scanwifi.domain.models import HostCandidate, NetworkContext
 
-WAKEUP_PORTS = (80, 443, 445, 5353, 62078, 8008, 9100)
 TTL_PATTERN = re.compile(r"ttl[=:]\s*(\d+)", re.IGNORECASE)
 MAX_SWEEP_HOSTS = 1024
 
@@ -49,38 +49,33 @@ def _send_arp_windows_single(ip: str) -> str | None:
 async def _send_arp_sweep_windows(
     hosts: list[str],
     local_ip: str,
-    concurrency: int = 64,
+    already_known: set[str],
 ) -> dict[str, str]:
-    """Run two staggered L2 SendARP waves on Windows to catch sleeping Wi-Fi clients."""
+    """Run high-concurrency L2 SendARP sweep using a dedicated 128-worker thread pool."""
     if platform.system().lower() != "windows":
         return {}
 
-    found: dict[str, str] = {}
-    semaphore = asyncio.Semaphore(concurrency)
+    targets = [ip for ip in hosts if ip != local_ip and ip not in already_known]
+    if not targets:
+        return {}
 
-    async def resolve_one(ip: str) -> None:
-        if ip == local_ip or ip in found:
-            return
-        async with semaphore:
-            mac = await asyncio.to_thread(_send_arp_windows_single, ip)
+    loop = asyncio.get_running_loop()
+    found: dict[str, str] = {}
+
+    # Dedicated 128-worker pool prevents queuing 254 blocking SendARP calls on 8-12 threads
+    with concurrent.futures.ThreadPoolExecutor(max_workers=128) as pool:
+        tasks = {ip: loop.run_in_executor(pool, _send_arp_windows_single, ip) for ip in targets}
+        results = await asyncio.gather(*tasks.values())
+        for ip, mac in zip(tasks.keys(), results, strict=True):
             if mac:
                 found[ip] = mac
-
-    # Wave 1
-    await asyncio.gather(*(resolve_one(ip) for ip in hosts))
-
-    # Wave 2 for remaining IPs after brief delay to catch devices in DTIM Wi-Fi sleep
-    remaining = [ip for ip in hosts if ip not in found and ip != local_ip]
-    if remaining:
-        await asyncio.sleep(0.35)
-        await asyncio.gather(*(resolve_one(ip) for ip in remaining))
 
     return found
 
 
 async def _tcp_ping(ip: str, timeout: float) -> bool:
     """Attempt a short TCP connect to common ports to wake sleeping devices."""
-    for port in (62078, 80, 443, 445, 7000, 8008):
+    for port in (62078, 80, 443, 445):
         try:
             conn = asyncio.open_connection(ip, port)
             reader, writer = await asyncio.wait_for(conn, timeout=timeout)
@@ -106,7 +101,7 @@ async def _icmp_ping(ip: str) -> tuple[bool, int | None]:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=1.2)
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=1.0)
         text = stdout.decode(errors="ignore")
         ttl_match = TTL_PATTERN.search(text)
         ttl = int(ttl_match.group(1)) if ttl_match else None
@@ -117,7 +112,7 @@ async def _icmp_ping(ip: str) -> tuple[bool, int | None]:
 
 
 def _multicast_wakeup_burst(local_ip: str) -> None:
-    """Send lightweight mDNS/SSDP/WSD multicast triggers to wake responsive LAN peers."""
+    """Send lightweight SSDP and mDNS triggers to wake responsive LAN peers."""
     ssdp_probe = (
         b"M-SEARCH * HTTP/1.1\r\n"
         b"HOST: 239.255.255.250:1900\r\n"
@@ -144,7 +139,7 @@ def _try_scapy_arp(subnet_cidr: str) -> dict[str, str]:
 
     try:
         packet = Ether(dst="ff:ff:ff:ff:ff:ff") / ARP(pdst=subnet_cidr)
-        answered, _ = srp(packet, timeout=1.8, retry=1, verbose=0)
+        answered, _ = srp(packet, timeout=1.5, retry=1, verbose=0)
         found: dict[str, str] = {}
         for _, recv in answered:
             ip = str(recv.psrc)
@@ -157,7 +152,7 @@ def _try_scapy_arp(subnet_cidr: str) -> dict[str, str]:
 
 
 class HybridDiscoveryProvider:
-    """Discovers active LAN hosts using L2 SendARP, Scapy, TCP/ICMP wakeup, and ARP table."""
+    """Discovers active LAN hosts rapidly using L2 SendARP, Scapy, TCP/ICMP, and ARP cache."""
 
     name = "hybrid_arp_sweep"
 
@@ -181,37 +176,31 @@ class HybridDiscoveryProvider:
         if config.use_scapy_if_available:
             scapy_map = await asyncio.to_thread(_try_scapy_arp, context.subnet_cidr)
 
-        # Native Windows L2 SendARP sweep (fast, accurate, works without Npcap/admin)
+        # Native Windows L2 SendARP sweep with 128-thread pool (~2-4 seconds for /24)
         win_arp_map = await _send_arp_sweep_windows(
             hosts_to_scan,
             local_ip=context.local_ip,
-            concurrency=config.wakeup_concurrency,
+            already_known=set(scapy_map.keys()),
         )
 
-        # TCP wakeup sweep for non-Windows or hosts that didn't reply to SendARP yet
         is_windows = platform.system().lower() == "windows"
-        tcp_targets = (
-            [ip for ip in hosts_to_scan if ip not in win_arp_map and ip != context.local_ip]
-            if is_windows
-            else [ip for ip in hosts_to_scan if ip != context.local_ip]
-        )
-
         semaphore = asyncio.Semaphore(config.wakeup_concurrency)
         alive_l3: set[str] = set()
         ttl_map: dict[str, int] = {}
 
-        async def probe_tcp(ip: str) -> None:
-            async with semaphore:
-                if await _tcp_ping(ip, timeout=min(0.25, config.tcp_timeout_sec)):
-                    alive_l3.add(ip)
+        if not is_windows:
+            tcp_targets = [ip for ip in hosts_to_scan if ip != context.local_ip]
 
-        if tcp_targets:
+            async def probe_tcp(ip: str) -> None:
+                async with semaphore:
+                    if await _tcp_ping(ip, timeout=min(0.25, config.tcp_timeout_sec)):
+                        alive_l3.add(ip)
+
             await asyncio.gather(*(probe_tcp(ip) for ip in tcp_targets))
 
         os_arp_map = read_arp_table(context.subnet_cidr)
         merged_macs: dict[str, str] = {**os_arp_map, **win_arp_map, **scapy_map}
 
-        # Run lightweight ICMP TTL check ONLY on discovered hosts (not all 254 IPs!)
         discovered_ips = set(merged_macs.keys()) | alive_l3 | {context.local_ip}
         if context.gateway_ip and ipaddress.IPv4Address(context.gateway_ip) in network:
             discovered_ips.add(context.gateway_ip)
@@ -228,10 +217,6 @@ class HybridDiscoveryProvider:
 
         await asyncio.gather(*(probe_ttl(ip) for ip in discovered_ips))
 
-        # Re-read OS ARP once more in case TTL/TCP probes populated an extra entry
-        final_os_arp = read_arp_table(context.subnet_cidr)
-        merged_macs = {**final_os_arp, **merged_macs}
-
         candidates: list[HostCandidate] = []
         for ip in sorted(discovered_ips, key=lambda item: ipaddress.IPv4Address(item)):
             is_local = ip == context.local_ip
@@ -241,7 +226,7 @@ class HybridDiscoveryProvider:
                 sources.append("scapy_arp")
             if ip in win_arp_map:
                 sources.append("win_sendarp")
-            if ip in final_os_arp:
+            if ip in os_arp_map:
                 sources.append("os_arp")
             if ip in alive_l3:
                 sources.append("active_probe")

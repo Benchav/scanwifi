@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import ipaddress
 
-from scanwifi.collectors.netbios_dns_collector import parse_nbstat_response
+from scanwifi.collectors.netbios_dns_collector import (
+    _build_ptr_query,
+    parse_nbstat_response,
+    parse_ptr_response,
+)
+from scanwifi.collectors.snmp_collector import parse_snmp_octet_string
 from scanwifi.collectors.ssdp_collector import parse_upnp_xml
 from scanwifi.collectors.ws_discovery_collector import parse_wsd_response
 from scanwifi.discovery.arp_table import _parse_arp_output
@@ -82,3 +87,27 @@ def test_parse_wsd_response() -> None:
     parsed = parse_wsd_response(xml)
     assert "NetworkVideoTransmitter" in parsed["types"]
     assert parsed["onvif_hint"] == "DS-2CD2143G2"
+
+
+def test_parse_ptr_and_snmp_helpers() -> None:
+    query = _build_ptr_query("192.168.1.20")
+    assert b"in-addr" in query
+
+    # Minimal DNS PTR response pointing to "iPhone-Juan.local"
+    header = b"\x00\x00\x84\x00\x00\x00\x00\x01\x00\x00\x00\x00"
+    owner = b"\x0220\x011\x03168\x03192\x07in-addr\x04arpa\x00"
+    rdata = b"\x0biPhone-Juan\x05local\x00"
+    rr = b"\x00\x0c\x00\x01\x00\x00\x00\x3c" + len(rdata).to_bytes(2, "big") + rdata
+    assert parse_ptr_response(header + owner + rr) == "iPhone-Juan"
+
+    # Minimal SNMPv1 GetResponse with OCTET STRING "HP LaserJet"
+    val = b"HP LaserJet"
+    varbind = (
+        b"\x30" + bytes([4 + 2 + len(val)]) + b"\x06\x02\x2b\x06\x04" + bytes([len(val)]) + val
+    )
+    vblist = b"\x30" + bytes([len(varbind)]) + varbind
+    pdu_body = b"\x02\x01\x01\x02\x01\x00\x02\x01\x00" + vblist
+    pdu = b"\xa2" + bytes([len(pdu_body)]) + pdu_body
+    msg_body = b"\x02\x01\x00\x04\x06public" + pdu
+    snmp_pkt = b"\x30" + bytes([len(msg_body)]) + msg_body
+    assert parse_snmp_octet_string(snmp_pkt) == "HP LaserJet"

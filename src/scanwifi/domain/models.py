@@ -14,6 +14,7 @@ class OSFamily(StrEnum):
 
     ANDROID = "Android"
     IOS = "iOS"
+    MOBILE = "Android / iOS"
     WINDOWS = "Windows"
     LINUX = "Linux"
     MACOS = "macOS"
@@ -44,6 +45,7 @@ class TrustStatus(StrEnum):
     AUTHORIZED = "AUTORIZADO"
     INTRUDER = "INTRUSO"
     SUSPICIOUS = "SOSPECHOSO"
+    UNVERIFIED = "SIN VALIDAR"
     GATEWAY = "GATEWAY"
 
 
@@ -72,6 +74,8 @@ class SignalType(StrEnum):
     MDNS = "mdns"
     SSDP = "ssdp"
     NETBIOS = "netbios"
+    LLMNR = "llmnr"
+    SNMP = "snmp"
     RDNS = "rdns"
     PORT_BANNER = "port_banner"
     TTL = "ttl"

@@ -141,3 +141,30 @@ def test_classify_rca_roku_tv_with_airplay_not_ios() -> None:
     assert profile.brand == "RCA"
     assert profile.model == "LD08X (Roku)"
     assert profile.hostname == "ChavLau"
+
+
+def test_classify_samsung_oui_and_randomized_mobile() -> None:
+    classifier = DeviceClassifier()
+
+    samsung_host = HostCandidate(ip="192.168.1.155", mac="60:A4:D0:2B:9D:24")
+    samsung_signals = [
+        Signal(
+            ip=samsung_host.ip,
+            source=SignalType.OUI,
+            key="vendor",
+            value="Samsung Electronics Co.,Ltd",
+        ),
+    ]
+    samsung_profile = classifier.classify(samsung_host, samsung_signals)
+    assert samsung_profile.brand == "Samsung"
+    assert samsung_profile.os_family == OSFamily.ANDROID
+    assert samsung_profile.category == DeviceCategory.PHONE
+
+    mobile_host = HostCandidate(ip="192.168.1.157", mac="1E:B0:4C:DF:30:F5", ttl=64)
+    mobile_signals = [
+        Signal(ip=mobile_host.ip, source=SignalType.OUI, key="mac_randomized", value="true"),
+        Signal(ip=mobile_host.ip, source=SignalType.TTL, key="ttl", value="64"),
+    ]
+    mobile_profile = classifier.classify(mobile_host, mobile_signals)
+    assert mobile_profile.os_family == OSFamily.MOBILE
+    assert mobile_profile.category == DeviceCategory.PHONE

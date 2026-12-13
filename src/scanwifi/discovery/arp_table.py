@@ -92,9 +92,11 @@ def read_arp_table(subnet_cidr: str | None = None) -> dict[str, str]:
             cmd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="ignore",
             timeout=5,
             check=False,
         )
-        return _parse_arp_output(proc.stdout, subnet)
+        return _parse_arp_output(proc.stdout or "", subnet)
     except OSError:
         return {}

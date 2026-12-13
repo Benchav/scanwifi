@@ -1,0 +1,49 @@
+# Motor de Fingerprinting y Clasificacion
+
+Identificar con precision si un dispositivo es un telefono `iOS`, `Android`, un equipo `Windows`, un servidor `Linux`, una `Impresora`, un `Smart TV` o un `TV Box` requiere combinar multiples fuentes de evidencia. Ningun protocolo individual cubre todo el espectro de fabricantes.
+
+## Colectores y senales extraidas
+
+### 1. IEEE OUI y deteccion de MAC aleatoria (`oui_collector.py`)
+- Consulta los primeros 3 octetos de la direccion MAC contra una base integrada de fabricantes y, si existe, contra el cache extendido generado por `scanwifi oui-update` (`data/oui_cache.json`).
+- Evalua el bit **LAA (Locally Administered Address)** (`octet_0 & 0x02`). Cuando esta activo, marca `mac_randomized = True` e indica `(LAA)` en el reporte, evitando falsos positivos de fabricante desconocido tipicos de iOS 14+, Android 10+ y Windows 11.
+
+### 2. mDNS / DNS-SD (`mdns_collector.py`)
+Escucha anuncios Bonjour/Zeroconf en la subred local para extraer nombres reales y modelos exactos desde registros TXT:
+- **Apple (`_apple-mobdev2`, `_airplay`, `_raop`, `_companion-link`):** captura codigos internos como `iPhone15,2` o `AppleTV11,1` y los traduce mediante `APPLE_MODEL_PREFIXES` (`iPhone 14 Pro`, `iPad`, `MacBook Pro`, `Apple TV`).
+- **Google Cast / Android TV (`_googlecast`, `_androidtvremote2`):** extrae claves `md` (modelo como `Chromecast`, `Mi Box S`) y `fn` (nombre amigable como `TV Sala`).
+- **Impresoras (`_ipp`, `_ipps`, `_printer`, `_pdl-datastream`):** extrae `ty`, `usb_MFG` y `usb_MDL`.
+
+### 3. SSDP / UPnP (`ssdp_collector.py`)
+Envia paquetes multicast `M-SEARCH` a `239.255.255.250:1900`, obtiene la URL `LOCATION` del descriptor XML del dispositivo y extrae:
+- `<manufacturer>` (ej. `LG Electronics`, `Samsung Electronics`, `TP-Link`).
+- `<modelName>` y `<modelNumber>` (ej. `OLED55C2PSA`).
+- `<friendlyName>`, `<deviceType>` (`MediaRenderer`, `InternetGatewayDevice`, `Printer`) y `<UDN>`.
+
+### 4. NetBIOS NBSTAT y rDNS (`netbios_dns_collector.py`)
+Envia consultas UDP puerto `137` (Node Status Request) construidas en Python puro para obtener nombres de equipo Windows/Samba y grupo de trabajo, complementando con resolucion DNS inversa (`PTR`).
+
+### 5. Sondeo de puertos TCP, banners y TTL (`port_banner_collector.py`)
+Evalua puertos de alta senal con tiempos de espera cortos (`0.45s`):
+- `62078` (Apple `lockdownd`): indicador fuerte de dispositivo movil iOS.
+- `3389` (RDP), `5985` (WinRM), `5357` (WSDAPI), `445` (SMB): indicadores de Windows.
+- `5555` (Android ADB), `8008`/`8009` (Google Cast): indicadores de Android TV / TV Box / Chromecast.
+- `9100` (JetDirect), `631` (IPP), `515` (LPD): indicadores de impresora en red.
+- `554` (RTSP): indicador de camara IP o NVR.
+- `22` (SSH) y `80`/`8080` (HTTP `Server:`): extraccion de banners para distinguir distribuciones Linux (`Ubuntu`, `Debian`, `OpenSSH`) o servidores embebidos.
+
+## Sistema de puntuacion (Scoring)
+
+`DeviceClassifier` acumula pesos por `OSFamily` y `DeviceCategory` a partir de todas las senales y registra cada contribucion en `DeviceProfile.evidence`:
+
+| Puntaje maximo alcanzado | Nivel de confianza | Significado operativo |
+| :--- | :--- | :--- |
+| `>= 70` | `Alta` | Evidencia directa de modelo/servicio especifico (mDNS, UPnP o puerto exclusivo). |
+| `35 - 69` | `Media` | Coincidencia consistente de puertos, TTL o fabricante OUI. |
+| `< 35` | `Baja` | Senales parciales (ej. dispositivo movil en reposo con MAC aleatoria sin servicios activos). |
+
+Para auditar exactamente por que un dispositivo recibio su clasificacion, ejecuta:
+
+```powershell
+.\scanwifi.ps1 inspect <IP_O_MAC>
+```

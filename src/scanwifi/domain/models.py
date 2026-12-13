@@ -1,0 +1,173 @@
+"""Core domain models representing network hosts, signals, profiles, and trust state."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class OSFamily(StrEnum):
+    """Normalized operating system families."""
+
+    ANDROID = "Android"
+    IOS = "iOS"
+    WINDOWS = "Windows"
+    LINUX = "Linux"
+    MACOS = "macOS"
+    EMBEDDED = "Embebido/RTOS"
+    UNKNOWN = "Desconocido"
+
+
+class DeviceCategory(StrEnum):
+    """Physical or logical role of a device on the network."""
+
+    PHONE = "Telefono"
+    TABLET = "Tablet"
+    PC_LAPTOP = "PC/Laptop"
+    TV = "Smart TV"
+    TV_BOX = "TV Box/Streaming"
+    PRINTER = "Impresora"
+    ROUTER_AP = "Router/AP"
+    IOT = "IoT/Domotica"
+    CONSOLE = "Consola"
+    NAS_SERVER = "Servidor/NAS"
+    CAMERA = "Camara IP"
+    UNKNOWN = "Desconocido"
+
+
+class TrustStatus(StrEnum):
+    """Authorization state relative to the local baseline inventory."""
+
+    AUTHORIZED = "AUTORIZADO"
+    INTRUDER = "INTRUSO"
+    SUSPICIOUS = "SOSPECHOSO"
+    GATEWAY = "GATEWAY"
+
+
+class ConfidenceLevel(StrEnum):
+    """Qualitative confidence for device classification."""
+
+    HIGH = "Alta"
+    MEDIUM = "Media"
+    LOW = "Baja"
+
+
+class SortField(StrEnum):
+    """Supported sorting keys for scan results."""
+
+    STATUS = "status"
+    OS = "os"
+    TYPE = "type"
+    IP = "ip"
+    NAME = "name"
+
+
+class SignalType(StrEnum):
+    """Source protocol or mechanism that produced a signal."""
+
+    OUI = "oui"
+    MDNS = "mdns"
+    SSDP = "ssdp"
+    NETBIOS = "netbios"
+    RDNS = "rdns"
+    PORT_BANNER = "port_banner"
+    TTL = "ttl"
+
+
+class NetworkContext(BaseModel):
+    """Detected local interface and subnet metadata."""
+
+    interface_name: str
+    local_ip: str
+    local_mac: str | None = None
+    subnet_cidr: str
+    gateway_ip: str | None = None
+
+
+class HostCandidate(BaseModel):
+    """Raw Layer 2/3 host discovered on the local subnet."""
+
+    ip: str
+    mac: str | None = None
+    is_gateway: bool = False
+    is_local_host: bool = False
+    ttl: int | None = None
+    discovery_sources: list[str] = Field(default_factory=list)
+
+
+class Signal(BaseModel):
+    """Normalized evidence signal emitted by a protocol collector."""
+
+    ip: str
+    source: SignalType
+    key: str
+    value: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class EvidenceItem(BaseModel):
+    """Human-readable audit entry explaining why a classification was chosen."""
+
+    source: str
+    detail: str
+    weight: int = 0
+
+
+class DeviceProfile(BaseModel):
+    """Classified device entry combining network identity, fingerprint, and trust status."""
+
+    ip: str
+    mac: str | None = None
+    mac_randomized: bool = False
+    is_gateway: bool = False
+    is_local_host: bool = False
+    hostname: str | None = None
+    alias: str | None = None
+    owner: str | None = None
+    os_family: OSFamily = OSFamily.UNKNOWN
+    category: DeviceCategory = DeviceCategory.UNKNOWN
+    brand: str | None = None
+    model: str | None = None
+    confidence: ConfidenceLevel = ConfidenceLevel.LOW
+    confidence_score: int = 0
+    trust_status: TrustStatus = TrustStatus.INTRUDER
+    trust_note: str | None = None
+    open_ports: list[int] = Field(default_factory=list)
+    services: list[str] = Field(default_factory=list)
+    fingerprint_id: str | None = None
+    evidence: list[EvidenceItem] = Field(default_factory=list)
+    raw_signals: list[Signal] = Field(default_factory=list)
+
+
+class TrustRecord(BaseModel):
+    """Persisted record of a known/authorized or flagged device."""
+
+    mac: str
+    alias: str
+    owner: str | None = None
+    expected_category: DeviceCategory | None = None
+    expected_os: OSFamily | None = None
+    trusted: bool = True
+    fingerprint_id: str | None = None
+    last_ip: str | None = None
+    notes: str | None = None
+    first_seen: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    last_seen: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class ScanReport(BaseModel):
+    """Complete output of a network scan run."""
+
+    scan_id: str
+    started_at: datetime
+    completed_at: datetime
+    duration_seconds: float
+    network: NetworkContext
+    total_devices: int
+    authorized_count: int
+    intruder_count: int
+    suspicious_count: int
+    devices: list[DeviceProfile]

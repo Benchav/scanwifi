@@ -1,0 +1,60 @@
+# Arquitectura del Sistema
+
+`scanwifi` esta estructurado bajo una arquitectura modular orientada a contratos (`Protocol` en `src/scanwifi/domain/interfaces.py`), lo que permite agregar nuevos protocolos de recoleccion, motores de descubrimiento, backends de almacenamiento o formatos de exportacion sin modificar el orquestador central.
+
+## Diagrama de flujo y capas
+
+```mermaid
+flowchart TD
+    CLI["CLI Typer (src/scanwifi/cli/app.py)"] --> ORCH["ScanOrchestrator (src/scanwifi/engine/pipeline.py)"]
+    ORCH --> NET["Deteccion de Interfaz y Subred (discovery/network_info.py)"]
+    ORCH --> DISC["DiscoveryProvider: HybridDiscoveryProvider"]
+    DISC --> COL["SignalCollectors en paralelo (asyncio.gather)"]
+    COL --> C1["OuiSignalCollector"]
+    COL --> C2["MdnsSignalCollector"]
+    COL --> C3["SsdpSignalCollector"]
+    COL --> C4["NetbiosDnsCollector"]
+    COL --> C5["PortBannerCollector"]
+    C1 & C2 & C3 & C4 & C5 --> CLS["DeviceClassifier (engine/classifier.py)"]
+    CLS --> REPO["TrustRepository: SqliteTrustRepository"]
+    REPO --> OUT["Renderer Rich / Exporters (output/)"]
+```
+
+## Responsabilidad por capa
+
+| Paquete | Responsabilidad | Archivo principal |
+| :--- | :--- | :--- |
+| `scanwifi.domain` | Modelos inmutables/tipados y contratos de extension | `src/scanwifi/domain/models.py`, `interfaces.py` |
+| `scanwifi.discovery` | Deteccion de interfaz IPv4, gateway, tabla ARP y barrido de activacion | `src/scanwifi/discovery/active_sweep.py` |
+| `scanwifi.collectors` | Recoleccion independiente de senales por protocolo | `src/scanwifi/collectors/*.py` |
+| `scanwifi.engine` | Reglas declarativas, motor de puntuacion y pipeline | `src/scanwifi/engine/classifier.py`, `pipeline.py` |
+| `scanwifi.storage` | Persistencia de inventario autorizado e historial | `src/scanwifi/storage/sqlite_repo.py` |
+| `scanwifi.output` | Tablas de consola sin iconos y exportadores de reportes | `src/scanwifi/output/renderer.py`, `exporters.py` |
+| `scanwifi.cli` | Comandos de usuario y gestion de parametros | `src/scanwifi/cli/app.py` |
+
+## Contratos de extensibilidad
+
+### Agregar un nuevo colector de protocolo
+
+Cualquier clase que implemente el protocolo `SignalCollector` puede inyectarse en `ScanOrchestrator`:
+
+```python
+class CustomSnmpCollector:
+    name = "snmp"
+
+    async def collect(
+        self,
+        hosts: list[HostCandidate],
+        context: NetworkContext,
+        config: ScanConfig,
+    ) -> list[Signal]:
+        ...
+```
+
+El colector solo debe emitir objetos `Signal(ip=..., source=..., key=..., value=...)`. El motor `DeviceClassifier` centraliza la fusion de todas las senales sin acoplamiento directo a sockets ni transporte.
+
+### Limites de concurrencia y seguridad
+
+- **Subred maxima por defecto:** `MAX_SWEEP_HOSTS = 1024` (`/22`) para evitar barridos accidentales sobre redes masivas.
+- **Semaforos asincronos:** `wakeup_concurrency` (64) y `probe_concurrency` (48) evitan saturacion de descriptores de socket en Windows y routers domesticos.
+- **Validacion XML y SSRF local en SSDP:** `SsdpSignalCollector` solo consulta URLs HTTP/HTTPS cuya IP coincida exactamente con el host local que respondio al `M-SEARCH` y rechaza documentos con `<!DOCTYPE` o `<!ENTITY`.

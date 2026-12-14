@@ -93,6 +93,22 @@ Se abre `http://127.0.0.1:8765` en el navegador. Opciones:
 .\scanwifi.ps1 ui --db data/scanwifi.db
 ```
 
+### Versión Windows `.exe` (rama `instal_windows`)
+
+La rama `instal_windows` empaqueta la aplicación como ejecutable de escritorio para Windows 10/11 x64 sin necesidad de instalar Python:
+
+- Instalador por usuario `.exe` con accesos directos y desinstalador.
+- ZIP portable.
+- Bandeja del sistema, instancia única, puerto libre automático y datos en `%LOCALAPPDATA%\ScanWiFiJoshBen`.
+- Workflow de GitHub Actions que compila, prueba el `.exe` real y publica los artefactos.
+
+```powershell
+git switch instal_windows
+.\scripts\build_windows.ps1
+```
+
+Consulta [Guía de la versión Windows](docs/windows-exe.md) para compilación, firma de código y Smart App Control.
+
 ## Flujo recomendado
 
 1. Abre el panel con `.\scanwifi.ps1 ui`.
@@ -314,6 +330,7 @@ Documentación adicional:
 - [Guía de uso y CLI](docs/usage-guide.md)
 - [Detección de intrusos](docs/intruder-detection.md)
 - [Desarrollo y pruebas](docs/development.md)
+- [Versión Windows `.exe`](docs/windows-exe.md)
 
 ## Solución de problemas
 
@@ -323,6 +340,7 @@ Documentación adicional:
 - **Puerto 8765 ocupado:** usa `scanwifi ui --port 8766`.
 - **Mejor identificación de fabricantes:** ejecuta `scanwifi oui-update` o usa el botón en Ajustes.
 - **Más precisión L2:** instala Npcap y el extra opcional `pip install -e ".[l2]"`.
+- **Windows bloquea el `.exe` (Smart App Control):** el ejecutable debe estar firmado con un certificado de código reconocido; consulta [la guía Windows](docs/windows-exe.md). Mientras tanto se puede usar la versión Python/CLI.
 
 ## Licencia
 

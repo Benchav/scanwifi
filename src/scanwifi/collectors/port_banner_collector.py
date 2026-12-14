@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import html
 import re
+import ssl
 
 from scanwifi.config import ScanConfig
 from scanwifi.domain.models import HostCandidate, NetworkContext, Signal, SignalType
@@ -17,10 +18,14 @@ HIGH_SIGNAL_PORTS: tuple[int, ...] = (
     443,  # HTTPS Admin / Web UI
     445,  # SMB (Windows / NAS / Samba)
     515,  # LPD Printing
+    548,  # AFP (Apple NAS)
     554,  # RTSP (IP Cameras / NVRs)
     631,  # IPP (Printers / CUPS)
+    1883,  # MQTT (IoT / Home Assistant)
     3389,  # RDP (Windows)
     5000,  # Synology / Flask / UPnP
+    5001,  # Synology HTTPS
+    5060,  # SIP / VoIP
     5357,  # WSDAPI (Windows Network Discovery)
     5555,  # Android ADB (Android TV / TV Box / Dev Phone)
     5900,  # VNC / Apple Screen Sharing
@@ -28,23 +33,51 @@ HIGH_SIGNAL_PORTS: tuple[int, ...] = (
     7000,  # AirPlay (Smart TV / Apple TV)
     8008,  # Google Cast / Chromecast / Android TV
     8009,  # Google Cast TLS
+    8000,  # Alternative HTTP / dev / router UI
     8080,  # Alt HTTP / TV / Router UI
+    8081,  # Alt HTTP admin
+    8443,  # Alt HTTPS admin
+    8888,  # NAS / proxy / router admin
+    9000,  # Portainer / NAS / media
+    9090,  # Cockpit / Prometheus / router UI
     9100,  # Raw JetDirect Printing
+    32400,  # Plex Media Server
     62078,  # Apple lockdownd (iPhone / iPad)
 )
+
+HTTP_PORTS: frozenset[int] = frozenset({80, 8080, 8000, 8081, 8888, 9000, 9090})
+HTTPS_PORTS: frozenset[int] = frozenset({443, 5001, 8443, 9443})
 
 SERVER_HEADER_RE = re.compile(r"^Server:\s*(.+)$", re.IGNORECASE | re.MULTILINE)
 HTML_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 
 
+def _unverified_tls_context() -> ssl.SSLContext:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
+
+
 async def _probe_port(ip: str, port: int, timeout: float) -> tuple[bool, str | None, str | None]:
     """Check if TCP port is open and extract optional Server/SSH banner and HTTP title."""
     try:
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(ip, port),
-            timeout=timeout,
-        )
-    except (TimeoutError, OSError):
+        if port in HTTPS_PORTS:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(
+                    ip,
+                    port,
+                    ssl=_unverified_tls_context(),
+                    server_hostname=ip,
+                ),
+                timeout=timeout,
+            )
+        else:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(ip, port),
+                timeout=timeout,
+            )
+    except (TimeoutError, OSError, ssl.SSLError):
         return False, None, None
 
     banner: str | None = None
@@ -55,11 +88,11 @@ async def _probe_port(ip: str, port: int, timeout: float) -> tuple[bool, str | N
             text = raw.decode("utf-8", errors="ignore").strip()
             if text:
                 banner = text.splitlines()[0][:120]
-        elif port in (80, 8080):
+        elif port in HTTP_PORTS or port in HTTPS_PORTS:
             req = f"GET / HTTP/1.1\r\nHost: {ip}\r\nConnection: close\r\n\r\n".encode("ascii")
             writer.write(req)
             await writer.drain()
-            raw = await asyncio.wait_for(reader.read(2048), timeout=0.55)
+            raw = await asyncio.wait_for(reader.read(4096), timeout=0.65)
             text = raw.decode("utf-8", errors="ignore")
             srv_match = SERVER_HEADER_RE.search(text)
             if srv_match:
@@ -69,7 +102,7 @@ async def _probe_port(ip: str, port: int, timeout: float) -> tuple[bool, str | N
                 cleaned_title = " ".join(html.unescape(title_match.group(1)).split())
                 if cleaned_title and len(cleaned_title) <= 80:
                     page_title = cleaned_title
-    except (TimeoutError, OSError):
+    except (TimeoutError, OSError, ssl.SSLError):
         pass
     finally:
         writer.close()

@@ -200,3 +200,86 @@ def detect_network_context(
         subnet_cidr=str(network),
         gateway_ip=gateway_ip,
     )
+
+
+def detect_dns_servers() -> list[str]:
+    """Return the configured DNS resolvers for the active system, best effort."""
+    system = platform.system().lower()
+    servers: list[str] = []
+
+    if system == "linux":
+        try:
+            with open("/etc/resolv.conf", encoding="utf-8", errors="ignore") as handle:
+                for line in handle:
+                    parts = line.strip().split()
+                    if len(parts) >= 2 and parts[0].lower() == "nameserver":
+                        servers.append(parts[1])
+        except OSError:
+            pass
+        return list(dict.fromkeys(servers))
+
+    if system == "windows":
+        try:
+            proc = subprocess.run(
+                ["ipconfig", "/all"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+                timeout=5,
+                check=False,
+            )
+            lines = (proc.stdout or "").splitlines()
+            collecting = False
+            for line in lines:
+                lowered = line.lower()
+                marker = (
+                    "dns servers" in lowered
+                    or "servidores dns" in lowered
+                    or "dns-servers" in lowered
+                )
+                if marker:
+                    collecting = True
+                    after_colon = line.split(":", 1)[1] if ":" in line else ""
+                    for token in after_colon.replace(",", " ").split():
+                        if _is_ipv4(token):
+                            servers.append(token)
+                    continue
+                if collecting:
+                    stripped = line.strip()
+                    if _is_ipv4(stripped):
+                        servers.append(stripped)
+                    elif stripped and not stripped[0].isdigit():
+                        collecting = False
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return list(dict.fromkeys(servers))
+
+    if system == "darwin":
+        try:
+            proc = subprocess.run(
+                ["scutil", "--dns"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+                timeout=5,
+                check=False,
+            )
+            for line in (proc.stdout or "").splitlines():
+                stripped = line.strip()
+                if stripped.startswith("nameserver[") and ":" in stripped:
+                    candidate = stripped.split(":", 1)[1].strip()
+                    if _is_ipv4(candidate):
+                        servers.append(candidate)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return list(dict.fromkeys(servers))
+
+
+def _is_ipv4(value: str) -> bool:
+    try:
+        ipaddress.IPv4Address(value.strip())
+    except (ipaddress.AddressValueError, ValueError):
+        return False
+    return True

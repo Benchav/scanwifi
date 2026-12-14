@@ -144,6 +144,14 @@ class DeviceProfile(BaseModel):
     fingerprint_id: str | None = None
     evidence: list[EvidenceItem] = Field(default_factory=list)
     raw_signals: list[Signal] = Field(default_factory=list)
+    first_seen: datetime | None = None
+    last_seen: datetime | None = None
+    is_new: bool = False
+    connection_type: str | None = None
+    band: str | None = None
+    link_speed_rx_mbps: float | None = None
+    link_speed_tx_mbps: float | None = None
+    signal_percent: int | None = None
 
 
 class TrustRecord(BaseModel):
@@ -175,3 +183,34 @@ class ScanReport(BaseModel):
     intruder_count: int
     suspicious_count: int
     devices: list[DeviceProfile]
+
+
+class ScanRunSummary(BaseModel):
+    """Compact representation of a persisted scan run for history views."""
+
+    scan_id: str
+    started_at: datetime
+    completed_at: datetime
+    duration_seconds: float
+    subnet_cidr: str
+    total_devices: int
+    authorized_count: int = 0
+    intruder_count: int = 0
+    suspicious_count: int = 0
+
+
+class SpeedTestResult(BaseModel):
+    """Measured Internet speed for a given moment and server."""
+
+    id: int | None = None
+    tested_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    download_mbps: float
+    upload_mbps: float
+    ping_ms: float
+    jitter_ms: float
+    isp: str | None = None
+    server_name: str | None = None
+    server_id: str | None = None
+    public_ip: str | None = None
+    source: str = "speedtest.net"
+    duration_seconds: float = 0.0

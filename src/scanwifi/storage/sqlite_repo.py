@@ -1,4 +1,4 @@
-"""SQLite repository for trusted device baselines and scan audit history."""
+"""SQLite repository for trusted device baselines, scan history, and speed tests."""
 
 from __future__ import annotations
 
@@ -11,26 +11,52 @@ from scanwifi.discovery.arp_table import normalize_mac
 from scanwifi.domain.models import (
     DeviceCategory,
     DeviceProfile,
+    NetworkContext,
     OSFamily,
     ScanReport,
+    ScanRunSummary,
+    SpeedTestResult,
     TrustRecord,
 )
 
 
+def _parse_datetime(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
 class SqliteTrustRepository:
-    """Persists known authorized devices, scan runs, and per-host inspection snapshots."""
+    """Persists known authorized devices, scan runs, observations, and speed tests."""
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
 
     def _connect(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(self.db_path)
+        conn = sqlite3.connect(self.db_path, timeout=10.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=8000")
+        conn.execute("PRAGMA foreign_keys=ON")
         return conn
 
+    @staticmethod
+    def _ensure_column(
+        conn: sqlite3.Connection,
+        table: str,
+        column: str,
+        definition: str,
+    ) -> None:
+        columns = {str(row["name"]) for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in columns:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
     def initialize(self) -> None:
-        """Create database schema if not yet present."""
+        """Create or migrate the database schema."""
         with self._connect() as conn:
             conn.executescript(
                 """
@@ -73,8 +99,27 @@ class SqliteTrustRepository:
 
                 CREATE INDEX IF NOT EXISTS idx_obs_ip ON device_observations(ip);
                 CREATE INDEX IF NOT EXISTS idx_obs_mac ON device_observations(mac);
+
+                CREATE TABLE IF NOT EXISTS speed_tests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    tested_at TEXT NOT NULL,
+                    download_mbps REAL NOT NULL,
+                    upload_mbps REAL NOT NULL,
+                    ping_ms REAL NOT NULL,
+                    jitter_ms REAL NOT NULL,
+                    isp TEXT,
+                    server_name TEXT,
+                    server_id TEXT,
+                    public_ip TEXT,
+                    source TEXT NOT NULL,
+                    duration_seconds REAL NOT NULL
+                );
                 """
             )
+            self._ensure_column(conn, "scan_runs", "authorized_count", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "scan_runs", "suspicious_count", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "scan_runs", "network_json", "TEXT")
+            self._ensure_column(conn, "scan_runs", "report_json", "TEXT")
 
     def _row_to_trust_record(self, row: sqlite3.Row) -> TrustRecord:
         cat_raw = row["expected_category"]
@@ -176,15 +221,16 @@ class SqliteTrustRepository:
             return cursor.rowcount > 0
 
     def record_scan(self, report: ScanReport) -> None:
-        """Save scan run summary and latest DeviceProfile snapshots."""
+        """Save scan summary and latest DeviceProfile snapshots."""
         now_iso = datetime.now(UTC).isoformat()
         with self._connect() as conn:
             conn.execute(
                 """
                 INSERT INTO scan_runs (
                     scan_id, started_at, completed_at, duration_seconds,
-                    subnet_cidr, total_devices, intruder_count
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    subnet_cidr, total_devices, authorized_count, intruder_count,
+                    suspicious_count, network_json, report_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     report.scan_id,
@@ -193,7 +239,11 @@ class SqliteTrustRepository:
                     report.duration_seconds,
                     report.network.subnet_cidr,
                     report.total_devices,
+                    report.authorized_count,
                     report.intruder_count,
+                    report.suspicious_count,
+                    json.dumps(report.network.model_dump(mode="json"), ensure_ascii=False),
+                    report.model_dump_json(),
                 ),
             )
             for dev in report.devices:
@@ -239,3 +289,200 @@ class SqliteTrustRepository:
         if not row:
             return None
         return DeviceProfile.model_validate_json(str(row["profile_json"]))
+
+    def get_first_seen(self, mac: str) -> datetime | None:
+        """Return the earliest observation time for a MAC, including baseline records."""
+        normalized = normalize_mac(mac)
+        if not normalized:
+            return None
+        candidates: list[datetime] = []
+        with self._connect() as conn:
+            baseline = conn.execute(
+                "SELECT first_seen FROM known_devices WHERE mac = ?",
+                (normalized,),
+            ).fetchone()
+            observation = conn.execute(
+                "SELECT MIN(observed_at) AS observed FROM device_observations WHERE mac = ?",
+                (normalized,),
+            ).fetchone()
+        if baseline:
+            parsed = _parse_datetime(str(baseline["first_seen"]))
+            if parsed:
+                candidates.append(parsed)
+        if observation:
+            observed_raw = observation["observed"]
+            parsed_observed = _parse_datetime(str(observed_raw)) if observed_raw else None
+            if parsed_observed:
+                candidates.append(parsed_observed)
+        return min(candidates) if candidates else None
+
+    def get_last_seen(self, mac: str) -> datetime | None:
+        """Return the latest observation time for a MAC, including baseline records."""
+        normalized = normalize_mac(mac)
+        if not normalized:
+            return None
+        candidates: list[datetime] = []
+        with self._connect() as conn:
+            baseline = conn.execute(
+                "SELECT last_seen FROM known_devices WHERE mac = ?",
+                (normalized,),
+            ).fetchone()
+            observation = conn.execute(
+                "SELECT MAX(observed_at) AS observed FROM device_observations WHERE mac = ?",
+                (normalized,),
+            ).fetchone()
+        if baseline:
+            parsed = _parse_datetime(str(baseline["last_seen"]))
+            if parsed:
+                candidates.append(parsed)
+        if observation:
+            observed_raw = observation["observed"]
+            parsed_observed = _parse_datetime(str(observed_raw)) if observed_raw else None
+            if parsed_observed:
+                candidates.append(parsed_observed)
+        return max(candidates) if candidates else None
+
+    def list_scan_runs(self, limit: int = 50) -> list[ScanRunSummary]:
+        """Return recent scan summaries, newest first."""
+        safe_limit = max(1, min(limit, 500))
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT scan_id, started_at, completed_at, duration_seconds, subnet_cidr,
+                       total_devices, authorized_count, intruder_count, suspicious_count
+                FROM scan_runs ORDER BY completed_at DESC LIMIT ?
+                """,
+                (safe_limit,),
+            ).fetchall()
+        return [
+            ScanRunSummary(
+                scan_id=str(row["scan_id"]),
+                started_at=datetime.fromisoformat(str(row["started_at"])),
+                completed_at=datetime.fromisoformat(str(row["completed_at"])),
+                duration_seconds=float(row["duration_seconds"]),
+                subnet_cidr=str(row["subnet_cidr"]),
+                total_devices=int(row["total_devices"]),
+                authorized_count=int(row["authorized_count"] or 0),
+                intruder_count=int(row["intruder_count"] or 0),
+                suspicious_count=int(row["suspicious_count"] or 0),
+            )
+            for row in rows
+        ]
+
+    def get_report(self, scan_id: str) -> ScanReport | None:
+        """Return a persisted report, rebuilding legacy rows from observations if needed."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM scan_runs WHERE scan_id = ?",
+                (scan_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            report_json = row["report_json"]
+            if report_json:
+                return ScanReport.model_validate_json(str(report_json))
+            observations = conn.execute(
+                """
+                SELECT profile_json FROM device_observations
+                WHERE scan_id = ? ORDER BY ip
+                """,
+                (scan_id,),
+            ).fetchall()
+        if not observations:
+            return None
+        devices = [
+            DeviceProfile.model_validate_json(str(observation["profile_json"]))
+            for observation in observations
+        ]
+        return ScanReport(
+            scan_id=str(row["scan_id"]),
+            started_at=datetime.fromisoformat(str(row["started_at"])),
+            completed_at=datetime.fromisoformat(str(row["completed_at"])),
+            duration_seconds=float(row["duration_seconds"]),
+            network=NetworkContext(
+                interface_name="Historico",
+                local_ip="",
+                local_mac=None,
+                subnet_cidr=str(row["subnet_cidr"]),
+                gateway_ip=None,
+            ),
+            total_devices=int(row["total_devices"]),
+            authorized_count=int(row["authorized_count"] or 0),
+            intruder_count=int(row["intruder_count"] or 0),
+            suspicious_count=int(row["suspicious_count"] or 0),
+            devices=devices,
+        )
+
+    def get_latest_report(self) -> ScanReport | None:
+        """Return the most recent persisted report, including legacy rows."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT scan_id FROM scan_runs ORDER BY completed_at DESC LIMIT 10"
+            ).fetchall()
+        for row in rows:
+            report = self.get_report(str(row["scan_id"]))
+            if report is not None:
+                return report
+        return None
+
+    def save_speed_test(self, result: SpeedTestResult) -> SpeedTestResult:
+        """Persist a speed test result and return it with its database id."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO speed_tests (
+                    tested_at, download_mbps, upload_mbps, ping_ms, jitter_ms,
+                    isp, server_name, server_id, public_ip, source, duration_seconds
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    result.tested_at.isoformat(),
+                    result.download_mbps,
+                    result.upload_mbps,
+                    result.ping_ms,
+                    result.jitter_ms,
+                    result.isp,
+                    result.server_name,
+                    result.server_id,
+                    result.public_ip,
+                    result.source,
+                    result.duration_seconds,
+                ),
+            )
+            result.id = int(cursor.lastrowid or 0)
+        return result
+
+    @staticmethod
+    def _row_to_speed_test(row: sqlite3.Row) -> SpeedTestResult:
+        return SpeedTestResult(
+            id=int(row["id"]),
+            tested_at=datetime.fromisoformat(str(row["tested_at"])),
+            download_mbps=float(row["download_mbps"]),
+            upload_mbps=float(row["upload_mbps"]),
+            ping_ms=float(row["ping_ms"]),
+            jitter_ms=float(row["jitter_ms"]),
+            isp=row["isp"],
+            server_name=row["server_name"],
+            server_id=row["server_id"],
+            public_ip=row["public_ip"],
+            source=str(row["source"]),
+            duration_seconds=float(row["duration_seconds"]),
+        )
+
+    def list_speed_tests(self, limit: int = 50) -> list[SpeedTestResult]:
+        """Return recent speed tests, newest first."""
+        safe_limit = max(1, min(limit, 500))
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM speed_tests ORDER BY tested_at DESC LIMIT ?",
+                (safe_limit,),
+            ).fetchall()
+        return [self._row_to_speed_test(row) for row in rows]
+
+    def get_latest_speed_test(self) -> SpeedTestResult | None:
+        """Return the most recent speed test result."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM speed_tests ORDER BY tested_at DESC LIMIT 1"
+            ).fetchone()
+        return self._row_to_speed_test(row) if row else None

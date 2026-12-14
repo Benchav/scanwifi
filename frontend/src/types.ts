@@ -1,0 +1,211 @@
+export type TrustStatus =
+  | "AUTORIZADO"
+  | "INTRUSO"
+  | "SOSPECHOSO"
+  | "SIN VALIDAR"
+  | "GATEWAY";
+
+export type ConfidenceLevel = "Alta" | "Media" | "Baja";
+export type JobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+export type ViewKey = "resumen" | "dispositivos" | "wifi" | "velocidad" | "historial" | "ajustes";
+export type DeviceFilter = "todos" | "autorizados" | "pendientes" | "sospechosos" | "intrusos";
+
+export interface EvidenceItem {
+  source: string;
+  detail: string;
+  weight: number;
+}
+
+export interface NetworkSignal {
+  ip: string;
+  source: string;
+  key: string;
+  value: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface DeviceProfile {
+  ip: string;
+  mac: string | null;
+  mac_randomized: boolean;
+  is_gateway: boolean;
+  is_local_host: boolean;
+  hostname: string | null;
+  alias: string | null;
+  owner: string | null;
+  os_family: string;
+  category: string;
+  brand: string | null;
+  model: string | null;
+  confidence: ConfidenceLevel;
+  confidence_score: number;
+  trust_status: TrustStatus;
+  trust_note: string | null;
+  open_ports: number[];
+  services: string[];
+  fingerprint_id: string | null;
+  evidence: EvidenceItem[];
+  raw_signals: NetworkSignal[];
+  first_seen: string | null;
+  last_seen: string | null;
+  is_new: boolean;
+  connection_type: string | null;
+  band: string | null;
+  link_speed_rx_mbps: number | null;
+  link_speed_tx_mbps: number | null;
+  signal_percent: number | null;
+}
+
+export interface NetworkContext {
+  interface_name: string;
+  local_ip: string;
+  local_mac: string | null;
+  subnet_cidr: string;
+  gateway_ip: string | null;
+}
+
+export interface ScanReport {
+  scan_id: string;
+  started_at: string;
+  completed_at: string;
+  duration_seconds: number;
+  network: NetworkContext;
+  total_devices: number;
+  authorized_count: number;
+  intruder_count: number;
+  suspicious_count: number;
+  devices: DeviceProfile[];
+}
+
+export interface ScanRunSummary {
+  scan_id: string;
+  started_at: string;
+  completed_at: string;
+  duration_seconds: number;
+  subnet_cidr: string;
+  total_devices: number;
+  authorized_count: number;
+  intruder_count: number;
+  suspicious_count: number;
+}
+
+export interface WifiNetwork {
+  ssid: string;
+  bssid: string | null;
+  signal_percent: number | null;
+  band: string | null;
+  channel: number | null;
+  radio_type: string | null;
+  authentication: string | null;
+  encryption: string | null;
+}
+
+export interface WifiStatus {
+  supported: boolean;
+  connected: boolean;
+  interface_name: string | null;
+  description: string | null;
+  ssid: string | null;
+  bssid: string | null;
+  band: string | null;
+  channel: number | null;
+  radio_type: string | null;
+  authentication: string | null;
+  encryption: string | null;
+  signal_percent: number | null;
+  rssi: number | null;
+  link_rx_mbps: number | null;
+  link_tx_mbps: number | null;
+  multi_band: boolean;
+  available_bands: string[];
+  networks: WifiNetwork[];
+  error: string | null;
+  scanned_at: string;
+}
+
+export interface NetworkOverview {
+  interface_name: string;
+  local_ip: string;
+  local_mac: string | null;
+  subnet_cidr: string;
+  gateway_ip: string | null;
+  public_ip: string | null;
+  isp: string | null;
+  public_ip_source: string | null;
+  wifi: WifiStatus;
+  dns_servers: string[];
+}
+
+export interface TrafficSample {
+  interface_name: string;
+  rx_kbps: number;
+  tx_kbps: number;
+  sampled_at: string;
+}
+
+export interface SpeedTestResult {
+  id: number | null;
+  tested_at: string;
+  download_mbps: number;
+  upload_mbps: number;
+  ping_ms: number;
+  jitter_ms: number;
+  isp: string | null;
+  server_name: string | null;
+  server_id: string | null;
+  public_ip: string | null;
+  source: string;
+  duration_seconds: number;
+}
+
+export interface SpeedTestHistory {
+  latest: SpeedTestResult | null;
+  history: SpeedTestResult[];
+}
+
+export interface JobView {
+  job_id: string;
+  kind: string;
+  status: JobStatus;
+  progress: number;
+  message: string;
+  error: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export interface JobEvent {
+  job_id: string;
+  status: JobStatus;
+  progress: number;
+  message: string;
+  error: string | null;
+}
+
+export interface ActionResponse {
+  ok: boolean;
+  message: string;
+  report: ScanReport | null;
+}
+
+export interface ScanRequest {
+  subnet?: string | null;
+  interface?: string | null;
+  fast_mode?: boolean;
+  deep_sweep?: boolean;
+  enable_port_probe?: boolean;
+  mode?: "rapido" | "completo" | "profundo";
+}
+
+export interface ScanModeInfo {
+  key: "rapido" | "completo" | "profundo";
+  label: string;
+  description: string;
+}
+
+export interface ToastMessage {
+  id: number;
+  kind: "success" | "error" | "info";
+  title: string;
+  message?: string;
+}

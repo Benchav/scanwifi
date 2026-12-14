@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
+import webbrowser
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -384,6 +386,47 @@ def oui_update(
     console.print(
         f"[green]Catalogo OUI actualizado:[/green] {len(parsed)} prefijos guardados en {output}"
     )
+
+
+@app.command()
+def ui(
+    host: Annotated[
+        str,
+        typer.Option("--host", help="Interfaz de escucha del panel local."),
+    ] = "127.0.0.1",
+    port: Annotated[
+        int,
+        typer.Option("--port", "-p", min=1024, max=65535, help="Puerto del panel local."),
+    ] = 8765,
+    no_browser: Annotated[
+        bool,
+        typer.Option("--no-browser", help="No abrir el navegador automaticamente."),
+    ] = False,
+    db_path: DbPathOpt = Path("data/scanwifi.db"),
+) -> None:
+    """Abre el panel profesional Scan WiFi JoshBen en el navegador."""
+    try:
+        import uvicorn
+    except ImportError as exc:
+        console.print(
+            "[red]Faltan dependencias web.[/red] Instala con "
+            "`.\\\\.venv\\\\Scripts\\\\python.exe -m pip install -e .`"
+        )
+        raise typer.Exit(code=1) from exc
+
+    from scanwifi.web.app import create_app
+
+    application = create_app(db_path=db_path)
+    url = f"http://{'127.0.0.1' if host in ('0.0.0.0', '::') else host}:{port}"
+    console.print(f"[bold]Scan WiFi JoshBen[/bold] disponible en [cyan]{url}[/cyan]")
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        console.print(
+            "[yellow]Aviso:[/yellow] el panel no tiene autenticacion. "
+            "Usa 127.0.0.1 salvo que controles el acceso a tu red."
+        )
+    if not no_browser:
+        threading.Timer(1.4, lambda: webbrowser.open(url)).start()
+    uvicorn.run(application, host=host, port=port, log_level="info")
 
 
 def main() -> None:

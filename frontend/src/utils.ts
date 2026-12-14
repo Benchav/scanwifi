@@ -1,0 +1,141 @@
+import type { DeviceProfile, TrustStatus } from "./types";
+
+export function formatDateTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("es-NI", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
+}
+
+export function formatTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("es-NI", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).format(date);
+}
+
+export function formatRelative(value: string | null | undefined): string {
+  if (!value) return "nunca";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "nunca";
+  const seconds = Math.round((Date.now() - date.getTime()) / 1000);
+  if (seconds < 60) return "ahora mismo";
+  if (seconds < 3600) return `hace ${Math.floor(seconds / 60)} min`;
+  if (seconds < 86400) return `hace ${Math.floor(seconds / 3600)} h`;
+  return `hace ${Math.floor(seconds / 86400)} d`;
+}
+
+export function formatMbps(value: number | null | undefined): string {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—";
+  return new Intl.NumberFormat("es-NI", {
+    maximumFractionDigits: value >= 100 ? 1 : 2,
+  }).format(value);
+}
+
+export function formatDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) return "—";
+  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)} s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  return `${minutes} min ${rest} s`;
+}
+
+export function formatKbps(value: number): string {
+  if (value >= 1000) return `${(value / 1000).toFixed(2)} Mbps`;
+  return `${Math.round(value)} kbps`;
+}
+
+export function deviceName(device: DeviceProfile): string {
+  return (
+    device.alias ||
+    device.hostname ||
+    [device.brand, device.model].filter(Boolean).join(" ") ||
+    `Dispositivo ${device.ip}`
+  );
+}
+
+export function categoryLabel(category: string): string {
+  return category === "Telefono" ? "Teléfono" : category;
+}
+
+export function trustLabel(status: TrustStatus): string {
+  if (status === "SIN VALIDAR") return "Sin validar";
+  if (status === "GATEWAY") return "Gateway";
+  return status.charAt(0) + status.slice(1).toLowerCase();
+}
+
+export function trustClass(status: TrustStatus): string {
+  switch (status) {
+    case "AUTORIZADO":
+      return "badge badge--authorized";
+    case "INTRUSO":
+      return "badge badge--intruder";
+    case "SOSPECHOSO":
+      return "badge badge--suspicious";
+    case "GATEWAY":
+      return "badge badge--gateway";
+    default:
+      return "badge badge--unverified";
+  }
+}
+
+export function confidenceClass(confidence: string): string {
+  if (confidence === "Alta") return "confidence confidence--high";
+  if (confidence === "Media") return "confidence confidence--medium";
+  return "confidence confidence--low";
+}
+
+export function signalClass(percent: number | null | undefined): string {
+  if (!percent) return "signal signal--bad";
+  if (percent >= 75) return "signal signal--great";
+  if (percent >= 50) return "signal signal--good";
+  if (percent >= 25) return "signal signal--fair";
+  return "signal signal--bad";
+}
+
+export function connectionSummary(device: DeviceProfile): string {
+  if (device.is_gateway) return "Router / AP";
+  if (device.is_local_host) {
+    const parts = [device.connection_type ?? "LAN"];
+    if (device.band) parts.push(device.band);
+    return parts.join(" · ");
+  }
+  if (device.band) return `${device.connection_type ?? "LAN"} · ${device.band}`;
+  return `${device.connection_type ?? "LAN"} · banda no detectable`;
+}
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return "Ocurrió un error inesperado.";
+}
+
+export function sortDevices(
+  devices: DeviceProfile[],
+  sortBy: "estado" | "ip" | "nombre" | "tipo",
+): DeviceProfile[] {
+  const copy = [...devices];
+  if (sortBy === "ip") {
+    return copy.sort((a, b) => a.ip.localeCompare(b.ip, undefined, { numeric: true }));
+  }
+  if (sortBy === "nombre") {
+    return copy.sort((a, b) => deviceName(a).localeCompare(deviceName(b), "es"));
+  }
+  if (sortBy === "tipo") {
+    return copy.sort((a, b) => a.category.localeCompare(b.category, "es"));
+  }
+  const order: Record<TrustStatus, number> = {
+    INTRUSO: 0,
+    SOSPECHOSO: 1,
+    "SIN VALIDAR": 2,
+    AUTORIZADO: 3,
+    GATEWAY: 4,
+  };
+  return copy.sort((a, b) => order[a.trust_status] - order[b.trust_status] || a.ip.localeCompare(b.ip));
+}

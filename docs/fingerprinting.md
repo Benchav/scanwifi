@@ -34,7 +34,8 @@ Evalua puertos de alta senal con tiempos de espera cortos (`0.45s`):
 - `5555` (Android ADB), `8008`/`8009` (Google Cast): indicadores de Android TV / TV Box / Chromecast.
 - `9100` (JetDirect), `631` (IPP), `515` (LPD): indicadores de impresora en red.
 - `554` (RTSP): indicador de camara IP o NVR.
-- `22` (SSH) y `80`/`8080` (HTTP `Server:`): extraccion de banners para distinguir distribuciones Linux (`Ubuntu`, `Debian`, `OpenSSH`) o servidores embebidos.
+- `5000`/`5001` (Synology/NAS), `32400` (Plex), `1883` (MQTT) y `548` (AFP): servidores, NAS y domotica.
+- `22` (SSH), `80`/`8080`/`8000`/`8081`/`8888`/`9000` (HTTP) y `443`/`5001`/`8443` (HTTPS): extraccion de banners `Server:` y titulos HTML, incluyendo paneles con certificados autofirmados locales.
 
 ## Sistema de puntuacion (Scoring)
 

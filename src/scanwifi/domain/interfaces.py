@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -11,7 +12,9 @@ from scanwifi.domain.models import (
     HostCandidate,
     NetworkContext,
     ScanReport,
+    ScanRunSummary,
     Signal,
+    SpeedTestResult,
     TrustRecord,
 )
 
@@ -78,6 +81,38 @@ class TrustRepository(Protocol):
 
     def get_last_device(self, identifier: str) -> DeviceProfile | None:
         """Retrieve the latest observed profile by IP or MAC."""
+        ...
+
+    def get_first_seen(self, mac: str) -> datetime | None:
+        """Return the first time a MAC was observed, including baseline records."""
+        ...
+
+    def get_last_seen(self, mac: str) -> datetime | None:
+        """Return the most recent time a MAC was observed."""
+        ...
+
+    def list_scan_runs(self, limit: int = 50) -> list[ScanRunSummary]:
+        """Return recent scan run summaries, newest first."""
+        ...
+
+    def get_report(self, scan_id: str) -> ScanReport | None:
+        """Return a persisted scan report by scan id."""
+        ...
+
+    def get_latest_report(self) -> ScanReport | None:
+        """Return the most recently persisted scan report."""
+        ...
+
+    def save_speed_test(self, result: SpeedTestResult) -> SpeedTestResult:
+        """Persist and return a completed speed test result."""
+        ...
+
+    def list_speed_tests(self, limit: int = 50) -> list[SpeedTestResult]:
+        """Return recent speed test results, newest first."""
+        ...
+
+    def get_latest_speed_test(self) -> SpeedTestResult | None:
+        """Return the most recent speed test result."""
         ...
 
 

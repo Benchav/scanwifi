@@ -9,13 +9,30 @@ python -m venv .venv
 
 ## Verificacion de calidad
 
-El proyecto utiliza `pytest` para pruebas unitarias e integracion offline, `ruff` para estilo/linting y `mypy --strict` para verificacion de tipos estaticos.
+El proyecto utiliza `pytest` para pruebas unitarias e integracion offline, `ruff` para estilo/linting, `mypy --strict` para verificacion de tipos estaticos y TypeScript estricto para el frontend.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v
 .\.venv\Scripts\python.exe -m ruff check src tests
 .\.venv\Scripts\python.exe -m mypy src
+npm --prefix frontend run typecheck
+npm --prefix frontend run build
 ```
+
+## Panel web
+
+```powershell
+npm --prefix frontend install
+npm --prefix frontend run dev
+```
+
+Vite sirve el panel en `http://127.0.0.1:5173` con proxy hacia FastAPI en `http://127.0.0.1:8765`. Para levantar solo el backend:
+
+```powershell
+.\.venv\Scripts\python.exe -m scanwifi ui --no-browser
+```
+
+La compilacion de produccion escribe en `src/scanwifi/web/static/`, que FastAPI monta como aplicacion estatica.
 
 ## Estrategia de pruebas
 
@@ -24,9 +41,13 @@ Las pruebas automatizadas en `tests/` no dependen de hardware real ni acceso a l
 - `tests/test_parsers.py`: parseo seguro de XML UPnP/SSDP (incluyendo rechazo de `DOCTYPE`/`ENTITY`), respuestas binarias NBSTAT y salida `arp -a`.
 - `tests/test_classifier.py`: perfiles completos simulados de iPhone con MAC aleatoria, Android TV Box, Smart TV LG, impresora HP, PC Windows y servidor Linux.
 - `tests/test_pipeline_and_repo.py`: flujo completo de `ScanOrchestrator` con proveedores simulados, persistencia SQLite, ordenamientos y exportadores JSON/CSV/Markdown.
+- `tests/test_wifi_and_speedtest.py`: parseo `netsh` en espanol/ingles, bandas, senal, RSSI, BSSID y helpers de Speedtest.
+- `tests/test_web_api.py`: API FastAPI con base temporal, reconciliacion de confianza, linea base, historial de velocidad, exportacion y migracion de esquema legado.
 
 ## Convenciones del proyecto
 
-- Mantener tipado estricto compatible con `mypy --strict`.
+- Mantener tipado estricto compatible con `mypy --strict` y TypeScript estricto.
 - No introducir iconos ni caracteres decorativos en salidas CLI, reportes o documentacion.
 - Conservar limites de seguridad en sondas de red (subred privada local y concurrencia acotada).
+- El panel web escucha en `127.0.0.1` por defecto y no implementa autenticacion remota.
+- El test de velocidad consume datos y debe ejecutarse solo por accion explicita del usuario.

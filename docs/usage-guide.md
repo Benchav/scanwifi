@@ -8,6 +8,23 @@ Todos los comandos pueden ejecutarse mediante:
 
 ## Comandos disponibles
 
+### `scanwifi ui`
+Inicia el panel web local **Scan WiFi JoshBen**, compilado en React/TypeScript y servido por FastAPI.
+
+```powershell
+.\scanwifi.ps1 ui
+.\abrir-panel.bat
+.\scanwifi.ps1 ui --port 8766 --no-browser
+```
+
+Opciones:
+- `--host`: interfaz de escucha (por defecto `127.0.0.1`).
+- `--port`, `-p`: puerto local (por defecto `8765`).
+- `--no-browser`: no abre el navegador automaticamente.
+- `--db`: base de datos SQLite alternativa.
+
+El panel permite escanear, ver evidencia, autorizar/bloquear dispositivos, crear linea base, consultar Wi-Fi, ejecutar Speedtest.net, ver historial y exportar reportes.
+
 ### `scanwifi scan`
 Ejecuta el descubrimiento completo y muestra la tabla ordenada en consola.
 

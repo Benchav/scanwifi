@@ -6,7 +6,9 @@
 
 ```mermaid
 flowchart TD
-    CLI["CLI Typer (src/scanwifi/cli/app.py)"] --> ORCH["ScanOrchestrator (src/scanwifi/engine/pipeline.py)"]
+    UI["React + TypeScript (frontend/)"] --> API["FastAPI local (src/scanwifi/web/app.py)"]
+    API --> JOBS["ScanJobManager / SpeedTestJobManager (web/jobs.py)"]
+    JOBS --> ORCH["ScanOrchestrator (src/scanwifi/engine/pipeline.py)"]
     ORCH --> NET["Deteccion de Interfaz y Subred (discovery/network_info.py)"]
     ORCH --> DISC["DiscoveryProvider: HybridDiscoveryProvider"]
     DISC --> COL["SignalCollectors en paralelo (asyncio.gather)"]
@@ -17,7 +19,10 @@ flowchart TD
     COL --> C5["PortBannerCollector"]
     C1 & C2 & C3 & C4 & C5 --> CLS["DeviceClassifier (engine/classifier.py)"]
     CLS --> REPO["TrustRepository: SqliteTrustRepository"]
-    REPO --> OUT["Renderer Rich / Exporters (output/)"]
+    REPO --> OUT["Renderer Rich / Exporters / API JSON"]
+    API --> WIFI["WifiInfoService (netsh/nmcli)"]
+    API --> SPEED["SpeedTestService (Speedtest.net)"]
+    API --> TRAFFIC["TrafficMonitor (psutil)"]
 ```
 
 ## Responsabilidad por capa
@@ -28,9 +33,11 @@ flowchart TD
 | `scanwifi.discovery` | Deteccion de interfaz IPv4, gateway, tabla ARP y barrido de activacion | `src/scanwifi/discovery/active_sweep.py` |
 | `scanwifi.collectors` | Recoleccion independiente de senales por protocolo | `src/scanwifi/collectors/*.py` |
 | `scanwifi.engine` | Reglas declarativas, motor de puntuacion y pipeline | `src/scanwifi/engine/classifier.py`, `pipeline.py` |
-| `scanwifi.storage` | Persistencia de inventario autorizado e historial | `src/scanwifi/storage/sqlite_repo.py` |
-| `scanwifi.output` | Tablas de consola sin iconos y exportadores de reportes | `src/scanwifi/output/renderer.py`, `exporters.py` |
+| `scanwifi.storage` | Persistencia de inventario autorizado, historial y speedtests | `src/scanwifi/storage/sqlite_repo.py` |
+| `scanwifi.output` | Tablas de consola y exportadores de reportes | `src/scanwifi/output/renderer.py`, `exporters.py` |
+| `scanwifi.web` | API FastAPI, trabajos en segundo plano, Wi-Fi, trafico y speedtest | `src/scanwifi/web/*.py` |
 | `scanwifi.cli` | Comandos de usuario y gestion de parametros | `src/scanwifi/cli/app.py` |
+| `frontend` | Panel React/TypeScript con Vite | `frontend/src/` |
 
 ## Contratos de extensibilidad
 
@@ -58,3 +65,13 @@ El colector solo debe emitir objetos `Signal(ip=..., source=..., key=..., value=
 - **Subred maxima por defecto:** `MAX_SWEEP_HOSTS = 1024` (`/22`) para evitar barridos accidentales sobre redes masivas.
 - **Semaforos asincronos:** `wakeup_concurrency` (64) y `probe_concurrency` (48) evitan saturacion de descriptores de socket en Windows y routers domesticos.
 - **Validacion XML y SSRF local en SSDP:** `SsdpSignalCollector` solo consulta URLs HTTP/HTTPS cuya IP coincida exactamente con el host local que respondio al `M-SEARCH` y rechaza documentos con `<!DOCTYPE` o `<!ENTITY`.
+
+## API y trabajos en segundo plano
+
+- `ScanJobManager` y `SpeedTestJobManager` serializan operaciones con `OperationGate`: no se ejecutan dos escaneos o speedtests simultaneos.
+- Cada trabajo emite progreso por SSE (`/api/scan/{id}/events`, `/api/speedtest/{id}/events`).
+- El frontend usa SSE con fallback de polling para tolerar proxys o navegadores que cortan la conexion.
+- Los reportes completos se guardan como JSON en `scan_runs.report_json`. Las filas antiguas se reconstruyen desde `device_observations`.
+- `SpeedTestService` usa la configuracion y los servidores publicos de Speedtest.net. El primer request de latencia se descarta para no contaminar ping/jitter.
+- `WifiInfoService` consulta `netsh wlan` en Windows y `nmcli` en Linux, con cache TTL de 8 segundos.
+- `TrafficMonitor` calcula la tasa instantanea de la interfaz con `psutil.net_io_counters`.

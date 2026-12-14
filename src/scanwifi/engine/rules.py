@@ -64,6 +64,12 @@ PORT_SIGNATURES: dict[int, tuple[OSFamily | None, int, DeviceCategory | None, in
     515: (OSFamily.EMBEDDED, 25, DeviceCategory.PRINTER, 65, "Servicio impresion LPD (515)"),
     554: (OSFamily.EMBEDDED, 30, DeviceCategory.CAMERA, 60, "Stream RTSP (554)"),
     22: (OSFamily.LINUX, 25, None, 0, "Servicio SSH (22)"),
+    548: (None, 0, DeviceCategory.NAS_SERVER, 35, "Apple Filing Protocol (548)"),
+    1883: (OSFamily.EMBEDDED, 30, DeviceCategory.IOT, 55, "Broker MQTT (1883)"),
+    5000: (None, 0, DeviceCategory.NAS_SERVER, 40, "Panel web NAS/UPnP (5000)"),
+    5001: (None, 0, DeviceCategory.NAS_SERVER, 50, "Panel HTTPS NAS (5001)"),
+    9090: (None, 0, DeviceCategory.NAS_SERVER, 25, "Panel de administracion (9090)"),
+    32400: (None, 0, DeviceCategory.NAS_SERVER, 55, "Plex Media Server (32400)"),
 }
 
 KEYWORD_RULES: tuple[

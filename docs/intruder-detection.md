@@ -22,12 +22,27 @@ Los telefonos modernos habilitan por defecto direcciones Wi-Fi privadas/aleatori
 
 **Recomendacion operativa:** en tu red domestica o privada de confianza, desactivar la opcion "Direccion Wi-Fi privada / MAC aleatoria" unicamente para tu SSID propio garantiza una asociacion 1:1 permanente por MAC fisica.
 
+## Flujo desde el panel web
+
+En **Scan WiFi JoshBen**:
+
+1. Ejecuta un escaneo desde **Resumen**.
+2. Ve a **Dispositivos** y abre cada equipo para revisar su evidencia.
+3. Pulsa **Autorizar** en la ficha del dispositivo, o **Crear linea base** para aprobar todos los equipos actuales.
+4. A partir de ese momento, las MACs no registradas se marcan como `INTRUSO`.
+5. Usa **Bloquear** para marcar explicitamente una MAC como no autorizada y **Quitar** para eliminar un registro.
+
+El estado se recalcula contra el inventario actual cada vez que se consulta un reporte, incluidos los escaneos historicos.
+
 ## Esquema de base de datos SQLite
 
-`SqliteTrustRepository` mantiene tres tablas en `data/scanwifi.db`:
+`SqliteTrustRepository` mantiene cuatro tablas en `data/scanwifi.db`:
 - `known_devices`: inventario autorizado (`mac`, `alias`, `owner`, `expected_category`, `expected_os`, `trusted`, `fingerprint_id`, `last_ip`, `first_seen`, `last_seen`).
-- `scan_runs`: bitacora historica de auditorias ejecutadas (`scan_id`, timestamps, duracion, subred, totales e intrusos).
-- `device_observations`: instantanea JSON completa (`DeviceProfile`) por host y ejecucion, utilizada por `scanwifi inspect`.
+- `scan_runs`: bitacora historica de auditorias ejecutadas (`scan_id`, timestamps, duracion, subred, totales, autorizados, sospechosos, intrusos, `network_json` y `report_json`).
+- `device_observations`: instantanea JSON completa (`DeviceProfile`) por host y ejecucion, utilizada por `scanwifi inspect` y para reconstruir reportes antiguos.
+- `speed_tests`: historial de mediciones de bajada, subida, ping, jitter, ISP, servidor e IP publica.
+
+La base se abre en modo WAL con `busy_timeout` para permitir lecturas del panel mientras se guarda un escaneo.
 
 ## Monitoreo continuo (`watch`)
 

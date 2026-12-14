@@ -1,0 +1,694 @@
+"""FastAPI application powering the Scan WiFi JoshBen dashboard."""
+
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import platform
+import socket
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, cast
+
+import httpx
+import psutil
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from scanwifi import __version__
+from scanwifi.config import ScanConfig
+from scanwifi.discovery.arp_table import normalize_mac
+from scanwifi.discovery.network_info import detect_dns_servers, detect_network_context
+from scanwifi.domain.models import (
+    DeviceProfile,
+    NetworkContext,
+    ScanReport,
+    ScanRunSummary,
+    SortField,
+    SpeedTestResult,
+    TrustRecord,
+)
+from scanwifi.engine.pipeline import reconcile_profile_trust, recount_report
+from scanwifi.output.exporters import CsvExporter, JsonExporter, MarkdownExporter
+from scanwifi.storage.sqlite_repo import SqliteTrustRepository
+from scanwifi.web.jobs import (
+    JobBusyError,
+    JobNotFoundError,
+    OperationGate,
+    ScanJobManager,
+    SpeedTestJobManager,
+)
+from scanwifi.web.schemas import (
+    ActionResponse,
+    BaselineRequest,
+    JobEvent,
+    NetworkOverview,
+    ScanJobResponse,
+    ScanRequest,
+    SpeedTestHistory,
+    SpeedTestJobResponse,
+    TrafficSample,
+    TrustRequest,
+    WifiStatus,
+)
+from scanwifi.web.speedtest import get_public_client_info
+from scanwifi.web.traffic import TrafficMonitor
+from scanwifi.web.wifi import get_wifi_status
+
+DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
+DEFAULT_DB_PATH = Path("data") / "scanwifi.db"
+OUI_CACHE_DEFAULT = Path("data") / "oui_cache.json"
+OUI_URL = "https://www.wireshark.org/download/automated/data/manuf"
+
+
+def _normalize_oui_catalogue(text: str) -> dict[str, str]:
+    parsed: dict[str, str] = {}
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        parts = stripped.split("\t")
+        if len(parts) < 2:
+            continue
+        prefix_raw = parts[0].strip()
+        if "/" in prefix_raw:
+            continue
+        hex_only = prefix_raw.replace(":", "").replace("-", "").upper()
+        if len(hex_only) == 6:
+            vendor = (parts[2] if len(parts) >= 3 and parts[2].strip() else parts[1]).strip()
+            parsed[hex_only] = vendor
+    return parsed
+
+
+class NetworkContextCache:
+    """Small TTL cache so live traffic polling does not re-detect the interface."""
+
+    def __init__(self, ttl_seconds: float = 20.0) -> None:
+        self.ttl_seconds = ttl_seconds
+        self._context: NetworkContext | None = None
+        self._created_at = 0.0
+        self._lock = asyncio.Lock()
+
+    async def get(self, force: bool = False) -> NetworkContext:
+        now = time.monotonic()
+        if not force and self._context is not None and now - self._created_at < self.ttl_seconds:
+            return self._context
+        async with self._lock:
+            now = time.monotonic()
+            if (
+                not force
+                and self._context is not None
+                and now - self._created_at < self.ttl_seconds
+            ):
+                return self._context
+            context = await asyncio.to_thread(detect_network_context)
+            self._context = context
+            self._created_at = time.monotonic()
+            return context
+
+
+def _repo(request: Request) -> SqliteTrustRepository:
+    repo = SqliteTrustRepository(request.app.state.db_path)
+    repo.initialize()
+    return repo
+
+
+def _speed_manager(request: Request) -> SpeedTestJobManager:
+    return cast(SpeedTestJobManager, request.app.state.speed_jobs)
+
+
+def _resolve_device(
+    report: ScanReport | None,
+    repo: SqliteTrustRepository,
+    identifier: str,
+) -> DeviceProfile | None:
+    wanted = identifier.strip()
+    normalized = normalize_mac(wanted)
+    if report is not None:
+        for device in report.devices:
+            if device.ip == wanted or (normalized and device.mac == normalized):
+                return device
+    return repo.get_last_device(wanted)
+
+
+def _enrich_report(
+    report: ScanReport,
+    repository: SqliteTrustRepository,
+    wifi: WifiStatus | None = None,
+) -> ScanReport:
+    """Reconcile trust state and annotate local connection metadata."""
+    enriched = report.model_copy(deep=True)
+    config = ScanConfig(db_path=repository.db_path)
+    has_baseline = len(repository.list_all()) > 0
+    for device in enriched.devices:
+        reconcile_profile_trust(device, repository, config, has_baseline)
+        if device.is_local_host:
+            if wifi is not None and wifi.connected:
+                device.connection_type = "Wi-Fi"
+                device.band = wifi.band
+                device.link_speed_rx_mbps = wifi.link_rx_mbps
+                device.link_speed_tx_mbps = wifi.link_tx_mbps
+                device.signal_percent = wifi.signal_percent
+            else:
+                device.connection_type = "Ethernet"
+        elif device.is_gateway:
+            device.connection_type = "Router/AP"
+        elif device.connection_type is None:
+            device.connection_type = "LAN"
+    return recount_report(enriched)
+
+
+async def _network_overview(request: Request, include_wifi: bool = True) -> NetworkOverview:
+    context_cache: NetworkContextCache = request.app.state.context_cache
+    context = await context_cache.get()
+    wifi: WifiStatus
+    try:
+        wifi = await asyncio.to_thread(get_wifi_status, include_wifi)
+    except Exception:
+        wifi = WifiStatus(
+            supported=False,
+            connected=False,
+            error="No se pudo consultar el estado Wi-Fi del equipo.",
+        )
+    try:
+        dns_servers = await asyncio.to_thread(detect_dns_servers)
+    except Exception:
+        dns_servers = []
+
+    speed_manager = _speed_manager(request)
+    latest_speed = speed_manager.latest_result
+    public_ip: str | None = None
+    isp: str | None = None
+    source: str | None = None
+    if latest_speed is not None and latest_speed.tested_at > datetime.now(UTC) - timedelta(days=7):
+        public_ip = latest_speed.public_ip
+        isp = latest_speed.isp
+        source = "speedtest"
+
+    if not public_ip or not isp:
+        try:
+            info = await asyncio.wait_for(get_public_client_info(), timeout=5.0)
+        except Exception:
+            info = {}
+        if info:
+            public_ip = public_ip or info.get("ip")
+            isp = isp or info.get("isp")
+            source = source or "speedtest.net"
+
+    return NetworkOverview(
+        interface_name=context.interface_name,
+        local_ip=context.local_ip,
+        local_mac=context.local_mac,
+        subnet_cidr=context.subnet_cidr,
+        gateway_ip=context.gateway_ip,
+        public_ip=public_ip,
+        isp=isp,
+        public_ip_source=source,
+        wifi=wifi,
+        dns_servers=dns_servers,
+    )
+
+
+def _latest_report(request: Request, repository: SqliteTrustRepository) -> ScanReport | None:
+    manager: ScanJobManager = request.app.state.scan_jobs
+    report = repository.get_latest_report() or manager.latest_report
+    if report is None:
+        return None
+    wifi = get_wifi_status(include_nearby=False)
+    enriched = _enrich_report(report, repository, wifi)
+    manager.latest_report = enriched
+    return enriched
+
+
+def _export_report(report: ScanReport, fmt: str, exports_dir: Path) -> Path:
+    suffix = fmt.lower()
+    if suffix not in ("csv", "json", "md"):
+        raise HTTPException(status_code=400, detail="Formato de exportacion no soportado.")
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    output = exports_dir / f"scanwifi_joshben_{report.scan_id}.{suffix}"
+    exporter: CsvExporter | JsonExporter | MarkdownExporter
+    if suffix == "csv":
+        exporter = CsvExporter()
+    elif suffix == "md":
+        exporter = MarkdownExporter()
+    else:
+        exporter = JsonExporter()
+    return exporter.export(report, output)
+
+
+async def _job_event_stream(manager: Any, job_id: str) -> Any:
+    try:
+        job = manager.get_job(job_id)
+    except JobNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Trabajo no encontrado.") from exc
+
+    async def event_generator() -> Any:
+        previous: tuple[str, int, str, str | None] | None = None
+        last_heartbeat = time.monotonic()
+        while True:
+            current = (job.status, job.progress, job.message, job.error)
+            if current != previous:
+                event = JobEvent(
+                    job_id=job.job_id,
+                    status=job.status,
+                    progress=job.progress,
+                    message=job.message,
+                    error=job.error,
+                )
+                yield f"event: progress\ndata: {event.model_dump_json()}\n\n"
+                previous = current
+            if job.status in ("completed", "failed", "cancelled"):
+                break
+            if time.monotonic() - last_heartbeat > 12:
+                yield ": keep-alive\n\n"
+                last_heartbeat = time.monotonic()
+            await asyncio.sleep(0.35)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+def _job_error(exc: JobBusyError) -> HTTPException:
+    return HTTPException(status_code=409, detail=str(exc))
+
+
+def create_app(
+    db_path: Path | None = None,
+    static_dir: Path | None = None,
+) -> FastAPI:
+    """Build the local dashboard application."""
+    resolved_db = Path(db_path) if db_path is not None else DEFAULT_DB_PATH
+    resolved_static = Path(static_dir) if static_dir is not None else DEFAULT_STATIC_DIR
+
+    repository = SqliteTrustRepository(resolved_db)
+    repository.initialize()
+
+    app = FastAPI(
+        title="Scan WiFi JoshBen API",
+        version=__version__,
+        docs_url="/api/docs",
+        redoc_url=None,
+        openapi_url="/api/openapi.json",
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "http://127.0.0.1:5173",
+            "http://localhost:5173",
+            "http://127.0.0.1:8765",
+            "http://localhost:8765",
+        ],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    gate = OperationGate()
+    app.state.db_path = resolved_db
+    app.state.static_dir = resolved_static
+    app.state.exports_dir = resolved_db.parent / "exports"
+    app.state.oui_cache = resolved_db.parent / "oui_cache.json"
+    app.state.scan_jobs = ScanJobManager(resolved_db, gate)
+    app.state.speed_jobs = SpeedTestJobManager(resolved_db, gate)
+    app.state.context_cache = NetworkContextCache()
+    app.state.traffic_monitor = TrafficMonitor()
+
+    @app.get("/api/health")
+    async def health() -> dict[str, Any]:
+        scan_manager: ScanJobManager = app.state.scan_jobs
+        speed_manager: SpeedTestJobManager = app.state.speed_jobs
+        return {
+            "status": "ok",
+            "version": __version__,
+            "platform": platform.platform(),
+            "python": platform.python_version(),
+            "hostname": socket.gethostname(),
+            "busy": gate.owner,
+            "scans": len(scan_manager.jobs),
+            "speedtests": len(speed_manager.jobs),
+        }
+
+    @app.get("/api/network", response_model=NetworkOverview)
+    async def network(request: Request, include_wifi: bool = False) -> NetworkOverview:
+        try:
+            return await _network_overview(request, include_wifi=include_wifi)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @app.get("/api/wifi", response_model=WifiStatus)
+    async def wifi(include_nearby: bool = True, force: bool = False) -> WifiStatus:
+        return await asyncio.to_thread(get_wifi_status, include_nearby, force)
+
+    @app.get("/api/network/traffic", response_model=TrafficSample)
+    async def traffic(request: Request) -> TrafficSample:
+        try:
+            context = await request.app.state.context_cache.get()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        monitor: TrafficMonitor = request.app.state.traffic_monitor
+        return await asyncio.to_thread(monitor.sample, context.interface_name)
+
+    @app.post("/api/scan", response_model=ScanJobResponse, status_code=202)
+    async def start_scan(payload: ScanRequest, request: Request) -> ScanJobResponse:
+        if payload.subnet:
+            try:
+                requested_network = ipaddress.ip_network(payload.subnet, strict=False)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Subred CIDR invalida.") from exc
+            if not requested_network.is_private:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Solo se permite escanear subredes privadas locales.",
+                )
+        mode = payload.mode
+        fast_mode = payload.fast_mode or mode == "rapido"
+        deep_sweep = payload.deep_sweep and mode != "rapido"
+        enable_port_probe = payload.enable_port_probe and mode != "rapido"
+        if mode == "profundo":
+            deep_sweep = True
+            enable_port_probe = True
+        config = ScanConfig(
+            subnet=payload.subnet,
+            interface=payload.interface,
+            fast_mode=fast_mode,
+            deep_sweep=deep_sweep,
+            enable_port_probe=enable_port_probe,
+            db_path=request.app.state.db_path,
+            oui_cache_path=request.app.state.oui_cache,
+        )
+        if mode == "profundo":
+            config.mdns_listen_sec = 3.5
+            config.ssdp_listen_sec = 3.0
+            config.tcp_timeout_sec = 0.65
+            config.wakeup_concurrency = 128
+            config.probe_concurrency = 64
+        try:
+            job = await app.state.scan_jobs.start(config, sort_by=SortField.STATUS)
+        except JobBusyError as exc:
+            raise _job_error(exc) from exc
+        return ScanJobResponse(job_id=job.job_id)
+
+    @app.get("/api/scan/{job_id}")
+    async def scan_job(job_id: str) -> Any:
+        try:
+            return app.state.scan_jobs.get_job(job_id).view()
+        except JobNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Trabajo no encontrado.") from exc
+
+    @app.get("/api/scan/{job_id}/events")
+    async def scan_events(job_id: str) -> Any:
+        return await _job_event_stream(app.state.scan_jobs, job_id)
+
+    @app.post("/api/scan/{job_id}/cancel")
+    async def cancel_scan(job_id: str) -> Any:
+        try:
+            job = await app.state.scan_jobs.cancel(job_id)
+        except JobNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Trabajo no encontrado.") from exc
+        return job.view()
+
+    @app.get("/api/scans/latest", response_model=ScanReport | None)
+    async def latest_scan(request: Request) -> ScanReport | None:
+        repository = _repo(request)
+        return await asyncio.to_thread(_latest_report, request, repository)
+
+    @app.get("/api/scans", response_model=list[ScanRunSummary])
+    async def scan_history(
+        request: Request,
+        limit: int = Query(30, ge=1, le=200),
+    ) -> list[ScanRunSummary]:
+        repository = _repo(request)
+        return await asyncio.to_thread(repository.list_scan_runs, limit)
+
+    @app.get("/api/scans/{scan_id}", response_model=ScanReport)
+    async def scan_detail(scan_id: str, request: Request) -> ScanReport:
+        repository = _repo(request)
+        report = await asyncio.to_thread(repository.get_report, scan_id)
+        if report is None:
+            raise HTTPException(status_code=404, detail="Escaneo no encontrado.")
+        return await asyncio.to_thread(_enrich_report, report, repository, get_wifi_status(False))
+
+    @app.get("/api/devices/{identifier}")
+    async def device_detail(identifier: str, request: Request) -> Any:
+        repository = _repo(request)
+        report = await asyncio.to_thread(_latest_report, request, repository)
+        device = await asyncio.to_thread(_resolve_device, report, repository, identifier)
+        if device is None:
+            raise HTTPException(status_code=404, detail="Dispositivo no encontrado.")
+        return device
+
+    @app.post("/api/devices/{identifier}/trust", response_model=ActionResponse)
+    async def trust_device(
+        identifier: str,
+        payload: TrustRequest,
+        request: Request,
+    ) -> ActionResponse:
+        repository = _repo(request)
+        report = await asyncio.to_thread(_latest_report, request, repository)
+        device = await asyncio.to_thread(_resolve_device, report, repository, identifier)
+        if device is None:
+            raise HTTPException(status_code=404, detail="Dispositivo no encontrado.")
+        mac = normalize_mac(device.mac or identifier)
+        if not mac:
+            raise HTTPException(
+                status_code=400,
+                detail="No se pudo resolver una MAC valida para este dispositivo.",
+            )
+        now = datetime.now(UTC)
+        alias = payload.alias or device.alias or device.hostname
+        if not alias:
+            alias = f"{device.brand} {device.category.value}".strip() if device.brand else ""
+        if not alias:
+            alias = f"Dispositivo {device.ip}"
+        existing = repository.get_by_mac(mac)
+        note = (
+            "Autorizado desde Scan WiFi JoshBen"
+            if payload.trusted
+            else "Bloqueado desde el panel"
+        )
+        record = TrustRecord(
+            mac=mac,
+            alias=alias,
+            owner=payload.owner or (existing.owner if existing else None),
+            expected_category=device.category,
+            expected_os=device.os_family,
+            trusted=payload.trusted,
+            fingerprint_id=device.fingerprint_id or (existing.fingerprint_id if existing else None),
+            last_ip=device.ip,
+            notes=note,
+            first_seen=existing.first_seen if existing else (device.first_seen or now),
+            last_seen=now,
+        )
+        await asyncio.to_thread(repository.upsert, record)
+        updated = await asyncio.to_thread(_latest_report, request, repository)
+        message = "Dispositivo autorizado" if payload.trusted else "Dispositivo bloqueado"
+        return ActionResponse(ok=True, message=message, report=updated)
+
+    @app.post("/api/devices/{identifier}/block", response_model=ActionResponse)
+    async def block_device(identifier: str, request: Request) -> ActionResponse:
+        return await trust_device(identifier, TrustRequest(trusted=False), request)
+
+    @app.delete("/api/devices/{identifier}", response_model=ActionResponse)
+    async def remove_device(identifier: str, request: Request) -> ActionResponse:
+        repository = _repo(request)
+        report = await asyncio.to_thread(_latest_report, request, repository)
+        device = await asyncio.to_thread(_resolve_device, report, repository, identifier)
+        mac = normalize_mac(device.mac if device is not None else identifier)
+        if not mac:
+            raise HTTPException(status_code=400, detail="MAC invalida.")
+        removed = await asyncio.to_thread(repository.remove, mac)
+        updated = await asyncio.to_thread(_latest_report, request, repository)
+        if not removed:
+            raise HTTPException(
+                status_code=404,
+                detail="El dispositivo no estaba en el inventario.",
+            )
+        return ActionResponse(
+            ok=True,
+            message="Dispositivo eliminado del inventario",
+            report=updated,
+        )
+
+    @app.post("/api/baseline", response_model=ActionResponse)
+    async def create_baseline(payload: BaselineRequest, request: Request) -> ActionResponse:
+        repository = _repo(request)
+        report = await asyncio.to_thread(_latest_report, request, repository)
+        if report is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Ejecuta un escaneo antes de crear la linea base.",
+            )
+        requested = {normalize_mac(mac) for mac in payload.macs if normalize_mac(mac)}
+        enrolled = 0
+        now = datetime.now(UTC)
+        for device in report.devices:
+            mac = normalize_mac(device.mac)
+            if not mac:
+                continue
+            if not payload.approve_all and mac not in requested:
+                continue
+            if device.is_local_host:
+                continue
+            existing = repository.get_by_mac(mac)
+            if existing is not None and not existing.trusted:
+                continue
+            alias = device.alias or device.hostname or (
+                f"{device.brand} {device.category.value}".strip()
+                if device.brand
+                else f"Dispositivo {device.ip}"
+            )
+            repository.upsert(
+                TrustRecord(
+                    mac=mac,
+                    alias=alias,
+                    expected_category=device.category,
+                    expected_os=device.os_family,
+                    trusted=True,
+                    fingerprint_id=device.fingerprint_id,
+                    last_ip=device.ip,
+                    notes="Linea base creada desde Scan WiFi JoshBen",
+                    first_seen=existing.first_seen if existing else now,
+                    last_seen=now,
+                )
+            )
+            enrolled += 1
+        updated = await asyncio.to_thread(_latest_report, request, repository)
+        return ActionResponse(
+            ok=True,
+            message=f"Linea base actualizada. Dispositivos autorizados: {enrolled}",
+            report=updated,
+        )
+
+    @app.post("/api/speedtest", response_model=SpeedTestJobResponse, status_code=202)
+    async def start_speedtest() -> SpeedTestJobResponse:
+        try:
+            job = await app.state.speed_jobs.start()
+        except JobBusyError as exc:
+            raise _job_error(exc) from exc
+        return SpeedTestJobResponse(job_id=job.job_id)
+
+    @app.get("/api/speedtest/latest", response_model=SpeedTestResult | None)
+    async def latest_speedtest(request: Request) -> SpeedTestResult | None:
+        manager: SpeedTestJobManager = _speed_manager(request)
+        repository = _repo(request)
+        latest = await asyncio.to_thread(repository.get_latest_speed_test)
+        if latest is not None:
+            manager.latest_result = latest
+            return latest
+        return manager.latest_result
+
+    @app.get("/api/speedtest/history", response_model=SpeedTestHistory)
+    async def speedtest_history(
+        request: Request,
+        limit: int = Query(30, ge=1, le=200),
+    ) -> SpeedTestHistory:
+        repository = _repo(request)
+        history = await asyncio.to_thread(repository.list_speed_tests, limit)
+        return SpeedTestHistory(latest=history[0] if history else None, history=history)
+
+    @app.get("/api/speedtest/{job_id}")
+    async def speedtest_job(job_id: str) -> Any:
+        try:
+            return app.state.speed_jobs.get_job(job_id).view()
+        except JobNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Trabajo no encontrado.") from exc
+
+    @app.get("/api/speedtest/{job_id}/events")
+    async def speedtest_events(job_id: str) -> Any:
+        return await _job_event_stream(app.state.speed_jobs, job_id)
+
+    @app.post("/api/speedtest/{job_id}/cancel")
+    async def cancel_speedtest(job_id: str) -> Any:
+        try:
+            job = await app.state.speed_jobs.cancel(job_id)
+        except JobNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Trabajo no encontrado.") from exc
+        return job.view()
+
+    @app.get("/api/jobs")
+    async def jobs(request: Request) -> dict[str, Any]:
+        scan_manager: ScanJobManager = request.app.state.scan_jobs
+        speed_manager: SpeedTestJobManager = request.app.state.speed_jobs
+        return {
+            "owner": gate.owner,
+            "scans": [job.view().model_dump(mode="json") for job in scan_manager.list_jobs()[:10]],
+            "speedtests": [
+                job.view().model_dump(mode="json") for job in speed_manager.list_jobs()[:10]
+            ],
+        }
+
+    @app.get("/api/export")
+    async def export_report(
+        request: Request,
+        fmt: str = Query("csv", alias="format", pattern="^(csv|json|md)$"),
+    ) -> FileResponse:
+        repository = _repo(request)
+        report = await asyncio.to_thread(_latest_report, request, repository)
+        if report is None:
+            raise HTTPException(status_code=404, detail="No hay reportes disponibles.")
+        path = await asyncio.to_thread(
+            _export_report,
+            report,
+            fmt,
+            request.app.state.exports_dir,
+        )
+        media_types = {
+            "csv": "text/csv",
+            "json": "application/json",
+            "md": "text/markdown",
+        }
+        return FileResponse(path, media_type=media_types[fmt], filename=path.name)
+
+    @app.post("/api/oui/update")
+    async def update_oui() -> dict[str, Any]:
+        try:
+            async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
+                response = await client.get(OUI_URL)
+                response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"No se pudo descargar el catalogo OUI: {exc}",
+            ) from exc
+        parsed = await asyncio.to_thread(_normalize_oui_catalogue, response.text)
+        target: Path = app.state.oui_cache
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(parsed, ensure_ascii=False), encoding="utf-8")
+        return {"ok": True, "prefixes": len(parsed), "path": str(target)}
+
+    @app.get("/api/system")
+    async def system_info() -> dict[str, Any]:
+        return {
+            "app": "Scan WiFi JoshBen",
+            "version": __version__,
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+            "hostname": socket.gethostname(),
+            "db_path": str(app.state.db_path),
+            "cpu_percent": psutil.cpu_percent(interval=None),
+            "memory_percent": psutil.virtual_memory().percent,
+        }
+
+    @app.get("/", include_in_schema=False)
+    async def root() -> Response:
+        index = resolved_static / "index.html"
+        if index.exists():
+            return FileResponse(index, media_type="text/html")
+        return HTMLResponse(
+            "<html><body style='background:#071018;color:#e8f4ff;font-family:sans-serif;"
+            "padding:40px'><h1>Scan WiFi JoshBen</h1>"
+            "<p>La interfaz aun no esta compilada. Ejecuta:</p>"
+            "<pre>npm --prefix frontend install &amp;&amp; npm --prefix frontend run build</pre>"
+            "<p>o inicia el panel con <code>scanwifi ui</code>.</p></body></html>"
+        )
+
+    if resolved_static.exists() and (resolved_static / "index.html").exists():
+        app.mount("/", StaticFiles(directory=str(resolved_static), html=True), name="static")
+
+    return app

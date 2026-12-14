@@ -188,6 +188,22 @@ class HybridDiscoveryProvider:
         alive_l3: set[str] = set()
         ttl_map: dict[str, int] = {}
 
+        # A full ICMP sweep is the safety net for hosts that did not answer ARP yet.
+        # On Windows, SendARP is fast but only sees hosts already present in the
+        # neighbour cache; pinging every address wakes devices and fills the ARP table.
+        if is_windows and config.deep_sweep:
+            sweep_targets = [ip for ip in hosts_to_scan if ip != context.local_ip]
+
+            async def probe_icmp(ip: str) -> None:
+                async with semaphore:
+                    alive, ttl = await _icmp_ping(ip)
+                if alive:
+                    alive_l3.add(ip)
+                if ttl is not None:
+                    ttl_map[ip] = ttl
+
+            await asyncio.gather(*(probe_icmp(ip) for ip in sweep_targets))
+
         if not is_windows:
             tcp_targets = [ip for ip in hosts_to_scan if ip != context.local_ip]
 
@@ -205,13 +221,36 @@ class HybridDiscoveryProvider:
         if context.gateway_ip and ipaddress.IPv4Address(context.gateway_ip) in network:
             discovered_ips.add(context.gateway_ip)
 
+        # Second TCP pass for Windows hosts that ignore ICMP but expose a TCP port.
+        if is_windows and config.deep_sweep:
+            tcp_targets = sorted(
+                set(hosts_to_scan) - discovered_ips - {context.local_ip},
+                key=lambda item: ipaddress.IPv4Address(item),
+            )
+
+            async def probe_tcp_remaining(ip: str) -> None:
+                async with semaphore:
+                    if await _tcp_ping(ip, timeout=min(0.25, config.tcp_timeout_sec)):
+                        alive_l3.add(ip)
+                        discovered_ips.add(ip)
+
+            await asyncio.gather(*(probe_tcp_remaining(ip) for ip in tcp_targets))
+
+        # The TCP probes above may have populated the neighbour cache for hosts
+        # that ignored ARP initially. Merge those fresh MAC observations.
+        late_arp_map = read_arp_table(context.subnet_cidr)
+        for ip, mac in late_arp_map.items():
+            merged_macs.setdefault(ip, mac)
+        discovered_ips.update(late_arp_map.keys())
+
         async def probe_ttl(ip: str) -> None:
-            if ip == context.local_ip:
+            if ip == context.local_ip or ip in ttl_map:
                 return
             async with semaphore:
                 alive, ttl = await _icmp_ping(ip)
                 if alive:
                     alive_l3.add(ip)
+                    discovered_ips.add(ip)
                 if ttl is not None:
                     ttl_map[ip] = ttl
 
@@ -220,7 +259,11 @@ class HybridDiscoveryProvider:
         candidates: list[HostCandidate] = []
         for ip in sorted(discovered_ips, key=lambda item: ipaddress.IPv4Address(item)):
             is_local = ip == context.local_ip
-            mac = context.local_mac if is_local and context.local_mac else merged_macs.get(ip)
+            resolved_mac = (
+                context.local_mac
+                if is_local and context.local_mac
+                else merged_macs.get(ip)
+            )
             sources: list[str] = []
             if ip in scapy_map:
                 sources.append("scapy_arp")
@@ -236,7 +279,7 @@ class HybridDiscoveryProvider:
             candidates.append(
                 HostCandidate(
                     ip=ip,
-                    mac=mac,
+                    mac=resolved_mac,
                     is_gateway=(ip == context.gateway_ip),
                     is_local_host=is_local,
                     ttl=ttl_map.get(ip),

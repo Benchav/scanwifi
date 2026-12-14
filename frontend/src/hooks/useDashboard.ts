@@ -1,0 +1,506 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, subscribeToJob } from "../api";
+import type {
+  JobEvent,
+  JobView,
+  NetworkOverview,
+  ScanReport,
+  ScanRunSummary,
+  SpeedTestHistory,
+  ToastMessage,
+  TrafficSample,
+} from "../types";
+import { errorMessage as getErrorMessage } from "../utils";
+
+type ScanMode = "rapido" | "completo" | "profundo";
+
+interface JobProgress {
+  status: JobView["status"];
+  progress: number;
+  message: string;
+}
+
+const IDLE_PROGRESS: JobProgress = { status: "completed", progress: 0, message: "" };
+
+export function useDashboard() {
+  const [network, setNetwork] = useState<NetworkOverview | null>(null);
+  const [report, setReport] = useState<ScanReport | null>(null);
+  const [scans, setScans] = useState<ScanRunSummary[]>([]);
+  const [speedHistory, setSpeedHistory] = useState<SpeedTestHistory>({
+    latest: null,
+    history: [],
+  });
+  const [traffic, setTraffic] = useState<TrafficSample | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [scanJob, setScanJob] = useState<JobView | null>(null);
+  const [scanProgress, setScanProgress] = useState<JobProgress>(IDLE_PROGRESS);
+  const [speedJob, setSpeedJob] = useState<JobView | null>(null);
+  const [speedProgress, setSpeedProgress] = useState<JobProgress>(IDLE_PROGRESS);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastCounter = useRef(0);
+  const scanFinishedRef = useRef(false);
+  const speedFinishedRef = useRef(false);
+  const scanCleanupRef = useRef<(() => void) | null>(null);
+  const speedCleanupRef = useRef<(() => void) | null>(null);
+
+  const cleanupScanJob = useCallback(() => {
+    scanCleanupRef.current?.();
+    scanCleanupRef.current = null;
+  }, []);
+
+  const cleanupSpeedJob = useCallback(() => {
+    speedCleanupRef.current?.();
+    speedCleanupRef.current = null;
+  }, []);
+
+  useEffect(
+    () => () => {
+      scanCleanupRef.current?.();
+      speedCleanupRef.current?.();
+    },
+    [],
+  );
+
+  const pushToast = useCallback(
+    (kind: ToastMessage["kind"], title: string, message?: string) => {
+      toastCounter.current += 1;
+      const toast: ToastMessage = {
+        id: toastCounter.current,
+        kind,
+        title,
+        message,
+      };
+      setToasts((current) => [...current.slice(-3), toast]);
+      window.setTimeout(() => {
+        setToasts((current) => current.filter((item) => item.id !== toast.id));
+      }, 5200);
+    },
+    [],
+  );
+
+  const dismissToast = useCallback((id: number) => {
+    setToasts((current) => current.filter((item) => item.id !== id));
+  }, []);
+
+  const refreshReport = useCallback(async () => {
+    const latest = await api.latestScan();
+    setReport(latest);
+    return latest;
+  }, []);
+
+  const refreshScans = useCallback(async () => {
+    const items = await api.scans(40);
+    setScans(items);
+    return items;
+  }, []);
+
+  const refreshSpeedHistory = useCallback(async () => {
+    const history = await api.speedTestHistory(30);
+    setSpeedHistory(history);
+    return history;
+  }, []);
+
+  const refreshNetwork = useCallback(async () => {
+    const value = await api.network();
+    setNetwork(value);
+    return value;
+  }, []);
+
+  const refreshAll = useCallback(
+    async (showSpinner = false) => {
+      if (showSpinner) setRefreshing(true);
+      try {
+        const results = await Promise.allSettled([
+          refreshNetwork(),
+          refreshReport(),
+          refreshScans(),
+          refreshSpeedHistory(),
+        ]);
+        const rejected = results.find((item) => item.status === "rejected");
+        if (rejected && rejected.status === "rejected") {
+          pushToast("error", "No se pudo actualizar el panel", getErrorMessage(rejected.reason));
+        }
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [pushToast, refreshNetwork, refreshReport, refreshScans, refreshSpeedHistory],
+  );
+
+  useEffect(() => {
+    void refreshAll();
+  }, [refreshAll]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const sample = await api.traffic();
+        if (!cancelled) setTraffic(sample);
+      } catch {
+        // Traffic is a best-effort live indicator.
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const finishScan = useCallback(async () => {
+    cleanupScanJob();
+    if (scanFinishedRef.current) return;
+    scanFinishedRef.current = true;
+    try {
+      const [latest] = await Promise.all([refreshReport(), refreshScans(), refreshNetwork()]);
+      setReport(latest);
+      pushToast("success", "Escaneo completado", `${latest?.total_devices ?? 0} dispositivos detectados.`);
+    } catch (error) {
+      pushToast("error", "Escaneo finalizado con avisos", getErrorMessage(error));
+    }
+  }, [cleanupScanJob, pushToast, refreshNetwork, refreshReport, refreshScans]);
+
+  const finishSpeedTest = useCallback(async () => {
+    cleanupSpeedJob();
+    if (speedFinishedRef.current) return;
+    speedFinishedRef.current = true;
+    try {
+      const [history] = await Promise.all([refreshSpeedHistory(), refreshNetwork()]);
+      const latest = history.latest;
+      pushToast(
+        "success",
+        "Test de velocidad completado",
+        latest
+          ? `${latest.download_mbps.toFixed(1)} Mbps bajada · ${latest.upload_mbps.toFixed(1)} Mbps subida`
+          : undefined,
+      );
+    } catch (error) {
+      pushToast("error", "Test finalizado con avisos", getErrorMessage(error));
+    }
+  }, [cleanupSpeedJob, pushToast, refreshNetwork, refreshSpeedHistory]);
+
+  const pollJob = useCallback(
+    async (jobId: string, kind: "scan" | "speedtest") => {
+      try {
+        const job = kind === "scan" ? await api.scanJob(jobId) : await api.speedTestJob(jobId);
+        if (kind === "scan") {
+          setScanJob(job);
+          setScanProgress({ status: job.status, progress: job.progress, message: job.message });
+        } else {
+          setSpeedJob(job);
+          setSpeedProgress({ status: job.status, progress: job.progress, message: job.message });
+        }
+        if (job.status === "completed") {
+          if (kind === "scan") await finishScan();
+          else await finishSpeedTest();
+        } else if (job.status === "failed") {
+          if (kind === "scan") {
+            scanFinishedRef.current = true;
+            cleanupScanJob();
+          } else {
+            speedFinishedRef.current = true;
+            cleanupSpeedJob();
+          }
+          pushToast("error", job.message, job.error ?? undefined);
+        } else if (job.status === "cancelled") {
+          if (kind === "scan") {
+            scanFinishedRef.current = true;
+            cleanupScanJob();
+          } else {
+            speedFinishedRef.current = true;
+            cleanupSpeedJob();
+          }
+        }
+      } catch (error) {
+        pushToast("error", "No se pudo consultar el trabajo", getErrorMessage(error));
+      }
+    },
+    [cleanupScanJob, cleanupSpeedJob, finishScan, finishSpeedTest, pushToast],
+  );
+
+  const startScan = useCallback(
+    async (mode: ScanMode) => {
+      if (
+        scanProgress.status === "running" ||
+        scanProgress.status === "queued" ||
+        speedProgress.status === "running" ||
+        speedProgress.status === "queued"
+      ) {
+        return;
+      }
+      cleanupScanJob();
+      scanFinishedRef.current = false;
+      setScanProgress({ status: "queued", progress: 0, message: "Enviando escaneo..." });
+      try {
+        const { job_id } = await api.startScan({ mode });
+        const initial: JobView = {
+          job_id,
+          kind: "scan",
+          status: "queued",
+          progress: 0,
+          message: "En cola",
+          error: null,
+          started_at: null,
+          completed_at: null,
+        };
+        setScanJob(initial);
+        let lastEventAt = Date.now();
+        const unsubscribe = subscribeToJob(
+          job_id,
+          "scan",
+          (event: JobEvent) => {
+            lastEventAt = Date.now();
+            setScanProgress({
+              status: event.status,
+              progress: event.progress,
+              message: event.message,
+            });
+            if (event.status === "completed") {
+              void finishScan();
+            } else if (event.status === "failed" || event.status === "cancelled") {
+              scanFinishedRef.current = true;
+              cleanupScanJob();
+              if (event.status === "failed") {
+                pushToast("error", event.message, event.error ?? undefined);
+              }
+            }
+          },
+          () => {
+            // The polling fallback below keeps the UI correct when SSE is unavailable.
+          },
+        );
+        let timer = 0;
+        scanCleanupRef.current = () => {
+          unsubscribe();
+          if (timer) window.clearInterval(timer);
+        };
+        timer = window.setInterval(() => {
+          if (scanFinishedRef.current) {
+            window.clearInterval(timer);
+            return;
+          }
+          if (Date.now() - lastEventAt > 2500) {
+            void pollJob(job_id, "scan");
+          }
+        }, 3000);
+        window.setTimeout(() => window.clearInterval(timer), 10 * 60_000);
+      } catch (error) {
+        const message = getErrorMessage(error);
+        setScanProgress({ status: "failed", progress: 0, message });
+        pushToast("error", "No se pudo iniciar el escaneo", message);
+      }
+    },
+    [cleanupScanJob, finishScan, pollJob, pushToast, scanProgress.status, speedProgress.status],
+  );
+
+  const startSpeedTest = useCallback(async () => {
+    if (
+      scanProgress.status === "running" ||
+      scanProgress.status === "queued" ||
+      speedProgress.status === "running" ||
+      speedProgress.status === "queued"
+    ) {
+      return;
+    }
+    cleanupSpeedJob();
+    speedFinishedRef.current = false;
+    setSpeedProgress({ status: "queued", progress: 0, message: "Iniciando test de velocidad..." });
+    try {
+      const { job_id } = await api.startSpeedTest();
+      const initial: JobView = {
+        job_id,
+        kind: "speedtest",
+        status: "queued",
+        progress: 0,
+        message: "En cola",
+        error: null,
+        started_at: null,
+        completed_at: null,
+      };
+      setSpeedJob(initial);
+      let lastEventAt = Date.now();
+      const unsubscribe = subscribeToJob(
+        job_id,
+        "speedtest",
+        (event: JobEvent) => {
+          lastEventAt = Date.now();
+          setSpeedProgress({
+            status: event.status,
+            progress: event.progress,
+            message: event.message,
+          });
+          if (event.status === "completed") {
+            void finishSpeedTest();
+          } else if (event.status === "failed" || event.status === "cancelled") {
+            speedFinishedRef.current = true;
+            cleanupSpeedJob();
+            if (event.status === "failed") {
+              pushToast("error", event.message, event.error ?? undefined);
+            }
+          }
+        },
+        () => {
+          // Polling fallback below.
+        },
+      );
+      let timer = 0;
+      speedCleanupRef.current = () => {
+        unsubscribe();
+        if (timer) window.clearInterval(timer);
+      };
+      timer = window.setInterval(() => {
+        if (speedFinishedRef.current) {
+          window.clearInterval(timer);
+          return;
+        }
+        if (Date.now() - lastEventAt > 2500) {
+          void pollJob(job_id, "speedtest");
+        }
+      }, 3000);
+      window.setTimeout(() => window.clearInterval(timer), 5 * 60_000);
+    } catch (error) {
+      const message = getErrorMessage(error);
+      setSpeedProgress({ status: "failed", progress: 0, message });
+      pushToast("error", "No se pudo iniciar el test", message);
+    }
+  }, [
+    cleanupSpeedJob,
+    finishSpeedTest,
+    pollJob,
+    pushToast,
+    scanProgress.status,
+    speedProgress.status,
+  ]);
+
+  const cancelScan = useCallback(async () => {
+    if (!scanJob) return;
+    try {
+      await api.cancelScan(scanJob.job_id);
+      pushToast("info", "Escaneo cancelado");
+    } catch (error) {
+      pushToast("error", "No se pudo cancelar el escaneo", getErrorMessage(error));
+    }
+  }, [pushToast, scanJob]);
+
+  const cancelSpeedTest = useCallback(async () => {
+    if (!speedJob) return;
+    try {
+      await api.cancelSpeedTest(speedJob.job_id);
+      pushToast("info", "Test de velocidad cancelado");
+    } catch (error) {
+      pushToast("error", "No se pudo cancelar el test", getErrorMessage(error));
+    }
+  }, [pushToast, speedJob]);
+
+  const applyReportAction = useCallback(
+    async (action: string, actionFn: () => Promise<{ message: string; report: ScanReport | null }>) => {
+      setBusyAction(action);
+      try {
+        const response = await actionFn();
+        if (response.report) setReport(response.report);
+        pushToast("success", response.message);
+        await refreshScans();
+      } catch (error) {
+        pushToast("error", "La operación falló", getErrorMessage(error));
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [pushToast, refreshScans],
+  );
+
+  const authorizeDevice = useCallback(
+    (identifier: string, alias?: string) =>
+      applyReportAction(`trust:${identifier}`, () => api.trustDevice(identifier, alias, true)),
+    [applyReportAction],
+  );
+
+  const blockDevice = useCallback(
+    (identifier: string) =>
+      applyReportAction(`block:${identifier}`, () => api.blockDevice(identifier)),
+    [applyReportAction],
+  );
+
+  const removeDevice = useCallback(
+    (identifier: string) =>
+      applyReportAction(`remove:${identifier}`, () => api.removeDevice(identifier)),
+    [applyReportAction],
+  );
+
+  const createBaseline = useCallback(
+    () => applyReportAction("baseline", () => api.createBaseline(true)),
+    [applyReportAction],
+  );
+
+  const refreshWifi = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const wifi = await api.wifi(true);
+      setNetwork((current) => (current ? { ...current, wifi } : current));
+    } catch (error) {
+      pushToast("error", "No se pudo actualizar Wi-Fi", getErrorMessage(error));
+    } finally {
+      setRefreshing(false);
+    }
+  }, [pushToast]);
+
+  const openScan = useCallback(
+    async (scanId: string) => {
+      try {
+        const value = await api.scanDetail(scanId);
+        setReport(value);
+        pushToast("info", "Reporte histórico cargado", `Escaneo ${value.scan_id}`);
+        return value;
+      } catch (error) {
+        pushToast("error", "No se pudo cargar el escaneo", getErrorMessage(error));
+        return null;
+      }
+    },
+    [pushToast],
+  );
+
+  const updateOui = useCallback(async () => {
+    setBusyAction("oui");
+    try {
+      const response = await api.updateOui();
+      pushToast("success", "Catálogo OUI actualizado", `${response.prefixes} prefijos disponibles.`);
+    } catch (error) {
+      pushToast("error", "No se pudo actualizar el catálogo OUI", getErrorMessage(error));
+    } finally {
+      setBusyAction(null);
+    }
+  }, [pushToast]);
+
+  return {
+    network,
+    report,
+    scans,
+    speedHistory,
+    traffic,
+    loading,
+    refreshing,
+    scanProgress,
+    speedProgress,
+    busyAction,
+    toasts,
+    pushToast,
+    dismissToast,
+    refreshAll,
+    startScan,
+    cancelScan,
+    startSpeedTest,
+    cancelSpeedTest,
+    authorizeDevice,
+    blockDevice,
+    removeDevice,
+    createBaseline,
+    refreshWifi,
+    updateOui,
+    openScan,
+  };
+}

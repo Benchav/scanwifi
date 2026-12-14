@@ -44,6 +44,13 @@ class ScanConfig(BaseModel):
         default=True,
         description="Use Scapy L2 ARP scan when Npcap/raw sockets are available.",
     )
+    deep_sweep: bool = Field(
+        default=True,
+        description=(
+            "Probe every address in the subnet with ICMP/TCP to find hosts that do not "
+            "answer ARP immediately. Disable for faster, quieter scans."
+        ),
+    )
     wakeup_concurrency: int = Field(default=64, ge=4, le=256)
     probe_concurrency: int = Field(default=48, ge=4, le=256)
     tcp_timeout_sec: float = Field(default=0.45, ge=0.1, le=5.0)

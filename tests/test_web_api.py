@@ -15,6 +15,7 @@ from scanwifi.domain.models import (
     OSFamily,
     ScanReport,
     SpeedTestResult,
+    TrustRecord,
     TrustStatus,
 )
 from scanwifi.router import RouterClient
@@ -304,3 +305,31 @@ async def test_presence_session_detects_disappearance() -> None:
     assert second.devices[0].disappeared_at is not None
     assert second.devices[0].events
     await session.stop()
+
+
+def test_clean_legacy_generated_names_preserves_manual_names(tmp_path: Path) -> None:
+    repository = SqliteTrustRepository(tmp_path / "legacy-names.db")
+    repository.initialize()
+    report = _build_report()
+    phone = report.devices[2]
+    phone.alias = "Dispositivo 192.168.1.25"
+    phone.display_name = "Dispositivo 192.168.1.25"
+    repository.record_scan(report)
+    repository.upsert(
+        TrustRecord(
+            mac="A4:83:E7:44:55:66",
+            alias="Dispositivo 192.168.1.25",
+            trusted=True,
+        )
+    )
+    repository.set_device_alias("A4:83:E7:44:55:66", "iPhone de Joshua")
+    cleaned = repository.clean_legacy_generated_names()
+    assert cleaned > 0
+    restored = repository.get_report("scan-test-001")
+    assert restored is not None
+    restored_phone = next(device for device in restored.devices if device.ip == "192.168.1.25")
+    assert restored_phone.display_name == "iPhone de Joshua"
+    assert restored_phone.name_source == "manual"
+    record = repository.get_by_mac("A4:83:E7:44:55:66")
+    assert record is not None
+    assert record.alias == "iPhone de Joshua"

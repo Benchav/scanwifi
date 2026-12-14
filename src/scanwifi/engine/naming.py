@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import unicodedata
+from typing import Any
 
 from scanwifi.domain.models import NameCandidate
 
@@ -199,6 +200,12 @@ def is_probable_generated_label(value: str | None) -> bool:
         return True
     if lowered.startswith(("dispositivo ", "equipo ")):
         return True
+    if re.search(
+        r"\s+(desconocido|telefono|tablet|pc/laptop|smart tv|tv box/streaming|impresora|"
+        r"router/ap|iot/domotica|consola|servidor/nas|camara ip)$",
+        lowered,
+    ):
+        return True
     return bool(re.fullmatch(r"(router|gateway|equipo)\s+\d{1,3}(?:\.\d{1,3}){3}", lowered))
 
 
@@ -273,3 +280,24 @@ def add_manual_candidate(
         if candidate.source != "manual" and candidate.value.casefold() != cleaned.casefold()
     ]
     return [NameCandidate(value=cleaned, source="manual", weight=130), *filtered]
+
+
+def sanitize_profile_names(profile: Any) -> None:
+    """Remove legacy invented labels from an already persisted profile.
+
+    This is deliberately defensive: old reports may contain labels produced by
+    previous versions, and they must never be shown as real names again.
+    """
+    display_name = getattr(profile, "display_name", None)
+    name_source = getattr(profile, "name_source", None)
+    alias = getattr(profile, "alias", None)
+    if (
+        display_name
+        and name_source != "manual"
+        and (is_probable_generated_label(display_name) or is_generic_name(display_name))
+    ):
+        profile.display_name = None
+        profile.name_source = None
+        profile.name_confidence = None
+    if alias and is_probable_generated_label(alias):
+        profile.alias = None

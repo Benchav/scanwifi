@@ -9,6 +9,7 @@ from pathlib import Path
 
 from scanwifi.discovery.arp_table import normalize_mac
 from scanwifi.domain.models import (
+    ConfidenceLevel,
     DeviceCategory,
     DeviceProfile,
     NetworkContext,
@@ -18,6 +19,7 @@ from scanwifi.domain.models import (
     SpeedTestResult,
     TrustRecord,
 )
+from scanwifi.engine.naming import is_probable_generated_label, sanitize_profile_names
 
 
 def _parse_datetime(value: str | None) -> datetime | None:
@@ -140,6 +142,113 @@ class SqliteTrustRepository:
             self._ensure_column(conn, "speed_tests", "loaded_latency_ms", "REAL")
             self._ensure_column(conn, "speed_tests", "data_used_mb", "REAL")
             self._ensure_column(conn, "speed_tests", "result_url", "TEXT")
+
+    def clean_legacy_generated_names(self) -> int:
+        """Remove invented labels from old baselines, observations, and reports.
+
+        The operation is idempotent and preserves names explicitly stored in
+        `device_names` as user-provided aliases.
+        """
+        cleaned = 0
+        with self._connect() as conn:
+            manual_rows = conn.execute("SELECT mac, alias FROM device_names").fetchall()
+            manual = {str(row["mac"]): str(row["alias"]) for row in manual_rows if row["alias"]}
+            known_rows = conn.execute("SELECT mac, alias FROM known_devices").fetchall()
+            for row in known_rows:
+                mac = normalize_mac(str(row["mac"]))
+                if not mac:
+                    continue
+                current = str(row["alias"] or "")
+                target = manual.get(mac) or (
+                    "" if is_probable_generated_label(current) else current
+                )
+                if target != current:
+                    conn.execute(
+                        "UPDATE known_devices SET alias = ? WHERE mac = ?",
+                        (target, mac),
+                    )
+                    cleaned += 1
+
+            observation_rows = conn.execute(
+                "SELECT id, profile_json FROM device_observations"
+            ).fetchall()
+            for row in observation_rows:
+                try:
+                    profile = DeviceProfile.model_validate_json(str(row["profile_json"]))
+                except ValueError:
+                    continue
+                changed = False
+                manual_alias = manual.get(normalize_mac(profile.mac) or "")
+                if manual_alias:
+                    if profile.alias != manual_alias or profile.display_name != manual_alias:
+                        profile.alias = manual_alias
+                        profile.display_name = manual_alias
+                        profile.name_source = "manual"
+                        profile.name_confidence = ConfidenceLevel.HIGH
+                        changed = True
+                else:
+                    before = (
+                        profile.alias,
+                        profile.display_name,
+                        profile.name_source,
+                        profile.name_confidence,
+                    )
+                    sanitize_profile_names(profile)
+                    after = (
+                        profile.alias,
+                        profile.display_name,
+                        profile.name_source,
+                        profile.name_confidence,
+                    )
+                    changed = before != after
+                if changed:
+                    conn.execute(
+                        "UPDATE device_observations SET profile_json = ? WHERE id = ?",
+                        (profile.model_dump_json(), row["id"]),
+                    )
+                    cleaned += 1
+
+            report_rows = conn.execute(
+                "SELECT scan_id, report_json FROM scan_runs WHERE report_json IS NOT NULL"
+            ).fetchall()
+            for row in report_rows:
+                try:
+                    report = ScanReport.model_validate_json(str(row["report_json"]))
+                except ValueError:
+                    continue
+                changed = False
+                for device in report.devices:
+                    manual_alias = manual.get(normalize_mac(device.mac) or "")
+                    if manual_alias:
+                        if device.alias != manual_alias or device.display_name != manual_alias:
+                            device.alias = manual_alias
+                            device.display_name = manual_alias
+                            device.name_source = "manual"
+                            device.name_confidence = ConfidenceLevel.HIGH
+                            changed = True
+                    else:
+                        before = (
+                            device.alias,
+                            device.display_name,
+                            device.name_source,
+                            device.name_confidence,
+                        )
+                        sanitize_profile_names(device)
+                        after = (
+                            device.alias,
+                            device.display_name,
+                            device.name_source,
+                            device.name_confidence,
+                        )
+                        if before != after:
+                            changed = True
+                if changed:
+                    conn.execute(
+                        "UPDATE scan_runs SET report_json = ? WHERE scan_id = ?",
+                        (report.model_dump_json(), row["scan_id"]),
+                    )
+                    cleaned += 1
+        return cleaned
 
     def _row_to_trust_record(self, row: sqlite3.Row) -> TrustRecord:
         cat_raw = row["expected_category"]
@@ -359,6 +468,8 @@ class SqliteTrustRepository:
                 profile.alias = alias
                 profile.display_name = alias
                 profile.name_source = "manual"
+                profile.name_confidence = ConfidenceLevel.HIGH
+        sanitize_profile_names(profile)
         return profile
 
     def get_first_seen(self, mac: str) -> datetime | None:

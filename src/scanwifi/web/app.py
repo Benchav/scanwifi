@@ -37,7 +37,11 @@ from scanwifi.domain.models import (
     SpeedTestResult,
     TrustRecord,
 )
-from scanwifi.engine.naming import is_generic_name, is_probable_generated_label
+from scanwifi.engine.naming import (
+    is_generic_name,
+    is_probable_generated_label,
+    sanitize_profile_names,
+)
 from scanwifi.engine.pipeline import (
     apply_manual_alias,
     reconcile_profile_trust,
@@ -283,8 +287,7 @@ def _enrich_report(
             if not device.hostname:
                 device.hostname = hostname
     for device in enriched.devices:
-        if device.alias and is_probable_generated_label(device.alias):
-            device.alias = None
+        sanitize_profile_names(device)
         apply_manual_alias(device, repository)
         reconcile_profile_trust(device, repository, config, has_baseline)
         if device.is_local_host:
@@ -431,6 +434,7 @@ def create_app(
 
     repository = SqliteTrustRepository(resolved_db)
     repository.initialize()
+    repository.clean_legacy_generated_names()
 
     app = FastAPI(
         title="Scan WiFi JoshBen API",
@@ -451,6 +455,12 @@ def create_app(
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def version_header(request: Request, call_next: Any) -> Any:
+        response = await call_next(request)
+        response.headers["X-ScanWiFi-Version"] = __version__
+        return response
     gate = OperationGate()
     app.state.db_path = resolved_db
     app.state.static_dir = resolved_static
@@ -1013,7 +1023,16 @@ def create_app(
     async def root() -> Response:
         index = resolved_static / "index.html"
         if index.exists():
-            return FileResponse(index, media_type="text/html")
+            return FileResponse(
+                index,
+                media_type="text/html",
+                headers={
+                    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                    "Pragma": "no-cache",
+                    "Expires": "0",
+                    "X-ScanWiFi-Version": __version__,
+                },
+            )
         return HTMLResponse(
             "<html><body style='background:#071018;color:#e8f4ff;font-family:sans-serif;"
             "padding:40px'><h1>Scan WiFi JoshBen</h1>"
@@ -1021,6 +1040,10 @@ def create_app(
             "<pre>npm --prefix frontend install &amp;&amp; npm --prefix frontend run build</pre>"
             "<p>o inicia el panel con <code>scanwifi ui</code>.</p></body></html>"
         )
+
+    @app.get("/index.html", include_in_schema=False)
+    async def index_html() -> Response:
+        return await root()
 
     if resolved_static.exists() and (resolved_static / "index.html").exists():
         app.mount("/", StaticFiles(directory=str(resolved_static), html=True), name="static")

@@ -6,7 +6,13 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 
-from scanwifi.router.base import RouterClient, RouterCredentials, RouterInfo
+from scanwifi.router.base import (
+    RouterActionError,
+    RouterClient,
+    RouterCredentials,
+    RouterInfo,
+    RouterWifiNetwork,
+)
 from scanwifi.router.hitron import HitronProvider
 from scanwifi.router.tr064 import Tr064Provider
 
@@ -93,6 +99,7 @@ class RouterManager:
             return self.info
         self._provider = provider
         self.info = info
+        self._error = None
         try:
             self.clients = await provider.get_clients()
         except (httpx.HTTPError, RuntimeError) as exc:
@@ -112,6 +119,14 @@ class RouterManager:
         self._checked_at = datetime.now(UTC)
         return self.info
 
+    async def get_wifi_networks(self) -> list[RouterWifiNetwork]:
+        if isinstance(self._provider, HitronProvider):
+            try:
+                return await self._provider.get_wifi_networks()
+            except httpx.HTTPError:
+                return []
+        return []
+
     def import_clients(self, clients: list[RouterClient]) -> None:
         self.clients = clients
         self._error = None
@@ -119,8 +134,33 @@ class RouterManager:
 
     async def block_client(self, mac: str) -> bool:
         if self._provider is None or self.info is None or not self.info.supports_block:
+            self._error = "El router no tiene un bloqueo real validado."
             return False
-        return await self._provider.block_client(mac)
+        try:
+            result = await self._provider.block_client(mac)
+        except (RouterActionError, httpx.HTTPError) as exc:
+            self._error = str(exc)
+            return False
+        if not result:
+            self._error = "El router no confirmó el bloqueo del dispositivo."
+            return False
+        self._error = None
+        return True
+
+    async def unblock_client(self, mac: str) -> bool:
+        if self._provider is None or self.info is None or not self.info.supports_unblock:
+            self._error = "El router no tiene un desbloqueo real validado."
+            return False
+        try:
+            result = await self._provider.unblock_client(mac)
+        except (RouterActionError, httpx.HTTPError) as exc:
+            self._error = str(exc)
+            return False
+        if not result:
+            self._error = "El router no confirmó el desbloqueo del dispositivo."
+            return False
+        self._error = None
+        return True
 
     @property
     def error(self) -> str | None:

@@ -1,5 +1,19 @@
-import { Antenna, LockKeyhole, RadioTower, RefreshCw, Signal, Wifi } from "lucide-react";
-import type { NetworkOverview } from "../types";
+import {
+  Antenna,
+  Check,
+  Copy,
+  EyeOff,
+  KeyRound,
+  LockKeyhole,
+  QrCode,
+  RadioTower,
+  RefreshCw,
+  Signal,
+  Wifi,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import type { NetworkOverview, WifiCredentials } from "../types";
 import { formatMbps, formatTime, signalClass } from "../utils";
 
 interface WifiViewProps {
@@ -12,9 +26,65 @@ const CHANNEL_ORDER = [1, 6, 11, 36, 40, 44, 48, 149, 153, 157, 161];
 
 export function WifiView({ network, refreshing, onRefresh }: WifiViewProps) {
   const wifi = network?.wifi;
+  const currentSsid = wifi?.ssid ?? null;
+  const [credentials, setCredentials] = useState<WifiCredentials | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showQr, setShowQr] = useState(false);
+  const [credentialsLoading, setCredentialsLoading] = useState(false);
+  const [credentialsError, setCredentialsError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setCredentials(null);
+    setShowPassword(false);
+    setShowQr(false);
+    setCredentialsError(null);
+    setCopied(false);
+  }, [currentSsid]);
+
   if (!wifi) {
     return <div className="empty-state">Detectando información Wi-Fi...</div>;
   }
+
+  const loadCredentials = async (mode: "password" | "qr") => {
+    setCredentialsError(null);
+    let current = credentials;
+    if (!current) {
+      setCredentialsLoading(true);
+      try {
+        current = await api.wifiCredentials();
+        setCredentials(current);
+      } catch (error) {
+        setCredentialsError(
+          error instanceof Error ? error.message : "No se pudo leer la contraseña Wi-Fi.",
+        );
+        setCredentialsLoading(false);
+        return;
+      }
+      setCredentialsLoading(false);
+    }
+    if (mode === "password") setShowPassword(true);
+    else setShowQr(true);
+  };
+
+  const hideCredentials = () => {
+    setCredentials(null);
+    setShowPassword(false);
+    setShowQr(false);
+    setCredentialsError(null);
+    setCopied(false);
+  };
+
+  const copyPassword = async () => {
+    if (!credentials?.password) return;
+    try {
+      await navigator.clipboard.writeText(credentials.password);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCredentialsError("No se pudo copiar la contraseña al portapapeles.");
+    }
+  };
 
   const networks = [...wifi.networks].sort(
     (a, b) => (b.signal_percent ?? 0) - (a.signal_percent ?? 0),
@@ -149,6 +219,93 @@ export function WifiView({ network, refreshing, onRefresh }: WifiViewProps) {
           </div>
         </article>
       </div>
+
+      <article className="panel wifi-credentials">
+        <div className="panel__header">
+          <div>
+            <span className="panel__eyebrow">Acceso rápido</span>
+            <h3>Contraseña Wi-Fi y código QR</h3>
+          </div>
+          <LockKeyhole size={18} />
+        </div>
+        <p className="panel-copy">
+          La contraseña se lee bajo demanda desde este equipo o desde el router conectado. No se
+          guarda en la base de datos, reportes ni archivos temporales.
+        </p>
+        <div className="export-row">
+          <button
+            type="button"
+            className="btn btn--violet"
+            onClick={() => void loadCredentials("password")}
+            disabled={credentialsLoading}
+          >
+            <KeyRound size={16} />
+            {credentialsLoading ? "Leyendo..." : "Mostrar contraseña"}
+          </button>
+          <button
+            type="button"
+            className="btn btn--primary"
+            onClick={() => void loadCredentials("qr")}
+            disabled={credentialsLoading}
+          >
+            <QrCode size={16} /> Mostrar código QR
+          </button>
+          {credentials && (
+            <button type="button" className="btn btn--ghost" onClick={hideCredentials}>
+              <EyeOff size={16} /> Ocultar
+            </button>
+          )}
+        </div>
+        {credentialsError && <div className="drawer__note">{credentialsError}</div>}
+        {credentials && (
+          <div className="wifi-credentials__content">
+            {showPassword && (
+              <div className="wifi-password-row">
+                <div>
+                  <span>Contraseña de {credentials.ssid}</span>
+                  <strong className="mono">
+                    {credentials.password || "(red abierta, sin contraseña)"}
+                  </strong>
+                </div>
+                {credentials.password && (
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--small"
+                    onClick={() => void copyPassword()}
+                    aria-label="Copiar contraseña"
+                  >
+                    {copied ? <Check size={14} /> : <Copy size={14} />}{" "}
+                    {copied ? "Copiada" : "Copiar"}
+                  </button>
+                )}
+              </div>
+            )}
+            {showQr && (
+              <div className="wifi-qr-card">
+                <img
+                  src={credentials.qr_svg_data_uri}
+                  alt={`Código QR para conectar a ${credentials.ssid}`}
+                />
+                <div>
+                  <span className="panel__eyebrow">Red Wi-Fi</span>
+                  <strong>{credentials.ssid}</strong>
+                  <p>
+                    Escanea este código desde la cámara o Ajustes → Wi-Fi de tu teléfono para
+                    conectarte.
+                  </p>
+                  <em>El código contiene la contraseña Wi-Fi. No lo compartas ni lo publiques.</em>
+                  <small>
+                    Fuente:{" "}
+                    {credentials.source === "router"
+                      ? "Router configurado"
+                      : "Perfil Wi-Fi de este equipo"}
+                  </small>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </article>
 
       <article className="panel">
         <div className="panel__header">

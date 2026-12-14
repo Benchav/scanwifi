@@ -523,6 +523,10 @@ export function useDashboard() {
     [pushToast],
   );
 
+  useEffect(() => {
+    void refreshRouter();
+  }, [refreshRouter]);
+
   const installOoklaCli = useCallback(
     async (acceptLicense: boolean) => {
       setBusyAction("ookla");
@@ -576,14 +580,33 @@ export function useDashboard() {
       setBusyAction(`router:${identifier}`);
       try {
         const response = await api.blockInRouter(mac);
+        if (response.report) setReport(response.report);
         pushToast("success", response.message);
+        await Promise.allSettled([refreshRouter(true), refreshScans()]);
       } catch (error) {
         pushToast("error", "El router no confirmó el bloqueo", getErrorMessage(error));
       } finally {
         setBusyAction(null);
       }
     },
-    [pushToast],
+    [pushToast, refreshRouter, refreshScans],
+  );
+
+  const unblockRouter = useCallback(
+    async (identifier: string, mac: string) => {
+      setBusyAction(`router:${identifier}`);
+      try {
+        const response = await api.unblockInRouter(mac);
+        if (response.report) setReport(response.report);
+        pushToast("success", response.message);
+        await Promise.allSettled([refreshRouter(true), refreshScans()]);
+      } catch (error) {
+        pushToast("error", "El router no confirmó el desbloqueo", getErrorMessage(error));
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [pushToast, refreshRouter, refreshScans],
   );
 
   const importRouterClients = useCallback(
@@ -638,6 +661,7 @@ export function useDashboard() {
     refreshRouter,
     configureRouter,
     blockRouter,
+    unblockRouter,
     importRouterClients,
     installOoklaCli,
   };

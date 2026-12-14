@@ -64,6 +64,8 @@ export function RouterPanel({
           band: null,
           rssi: null,
           lease_seconds: null,
+          blocked: null,
+          block_method: null,
           source: "import",
         }))
         .filter((row) => row.mac || row.ip);
@@ -81,6 +83,8 @@ export function RouterPanel({
           band: null,
           rssi: null,
           lease_seconds: null,
+          blocked: null,
+          block_method: null,
           source: "import",
         }));
     }
@@ -206,8 +210,18 @@ export function RouterPanel({
       <div className="settings-note">
         <ShieldAlert size={15} />
         <span>
-          El bloqueo real y el cambio de contraseña solo se muestran si el router expone una API
-          compatible. Si no, usa el panel del router o la guía de contraseña.
+          {status?.detected
+            ? status.connected
+              ? status.supports_block
+                ? `Bloqueo real disponible: ${[
+                    status.supports_wifi_access_control ? "control de acceso Wi-Fi" : null,
+                    status.supports_pause ? "pausa de Internet" : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" y ")}.`
+                : "El router no expuso un método de bloqueo/desbloqueo real validado."
+              : "Conecta con las credenciales locales para habilitar el bloqueo y desbloqueo real."
+            : "El bloqueo real y el cambio de contraseña requieren una API de router compatible."}
         </span>
       </div>
 

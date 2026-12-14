@@ -38,15 +38,33 @@ En `Dispositivos` abre la ficha de un equipo:
 
 En `Dispositivos` pulsa **Validar por presencia**. El panel monitoriza ICMP/TCP cada 2 segundos. Apaga el Wi-Fi de un equipo desconocido, espera a que cambie a `Desaparecido`, selecciona su IP y guarda su nombre exacto. Esto vincula un dispositivo con una persona/equipo real aunque no publique nombre o use MAC privada.
 
-### Panel: router y seguridad
+### Panel: contraseña Wi-Fi y QR
 
-En `Ajustes`:
+En `Wi-Fi` → **Contraseña Wi-Fi y código QR**:
+
+- **Mostrar contraseña** lee bajo demanda la clave de la red conectada desde Windows (`netsh`) o, como respaldo, desde el router Hitron autenticado (`/1/Device/WiFi/SSIDs`). Se muestra con botón para copiar.
+- **Mostrar código QR** genera un QR Wi-Fi local (`WIFI:T:WPA;S:...;P:...;;`) para conectarse escaneando desde el teléfono.
+- **Ocultar** limpia la contraseña y el QR de la pantalla.
+- La contraseña no se guarda en SQLite, reportes, logs ni archivos temporales; la respuesta usa `no-store`.
+
+### Panel: router, bloqueo y desbloqueo
+
+En `Ajustes → Router y DHCP`:
 
 - Detecta el router con TR-064 o el adaptador Hitron/CHITA.
 - Introduce credenciales locales; se mantienen solo en memoria del backend.
+- En Hitron/CHITA lee `/1/Device/Hosts`, `/1/Device/WiFi/Client` y `/1/Device/WiFi/SSIDs`.
+- Detecta capacidades reales de bloqueo: control de acceso Wi-Fi (`/1/Device/WiFi/AccessControl`) y pausa de Internet (`/1/Device/Hosts/Pause`).
 - Importa una lista JSON/CSV de clientes si el router no tiene API compatible.
-- Usa `Bloquear en router` solo cuando la API validada lo permite.
-- Para expulsar un dispositivo desconocido cuando no hay API, genera una contraseña Wi-Fi segura, cámbiala en el router, reconecta tus equipos y crea una nueva linea base.
+
+En la ficha de un dispositivo:
+
+- **Bloquear en router** aplica un bloqueo real solo si el router está conectado y confirma el cambio por relectura.
+- **Desbloquear en router** revierte la regla Wi-Fi o reanuda Internet.
+- **Bloquear en inventario** solo marca la MAC localmente; no expulsa al dispositivo de la red.
+- Si el router no expone API de bloqueo, usa el panel del router o genera/cambia la contraseña Wi-Fi y crea una nueva línea base.
+
+Nota: el bloqueo por MAC puede evadirse si el dispositivo rota su MAC privada. En ese caso aparecerá como `NO RECONOCIDO` y habrá que bloquear la nueva MAC o vincularla a la identidad correspondiente.
 
 ### Panel: motor de velocidad
 

@@ -41,6 +41,7 @@ interface DeviceDrawerProps {
   onResolveName: (identifier: string) => void;
   onBlock: (identifier: string) => void;
   onBlockRouter: (identifier: string, mac: string) => void;
+  onUnblockRouter: (identifier: string, mac: string) => void;
   onRemove: (identifier: string) => void;
 }
 
@@ -55,6 +56,7 @@ export function DeviceDrawer({
   onResolveName,
   onBlock,
   onBlockRouter,
+  onUnblockRouter,
   onRemove,
 }: DeviceDrawerProps) {
   const [alias, setAlias] = useState("");
@@ -83,6 +85,7 @@ export function DeviceDrawer({
   const savingName = busyAction === `name:${identifier}`;
   const resolving = busyAction === `resolve:${identifier}`;
   const blocking = busyAction === `block:${identifier}`;
+  const routerBusy = busyAction === `router:${identifier}`;
   const removing = busyAction === `remove:${identifier}`;
   const canLink =
     !device.is_gateway &&
@@ -125,6 +128,16 @@ export function DeviceDrawer({
         </div>
 
         {device.trust_note && <div className="drawer__note">{device.trust_note}</div>}
+        {device.router_blocked && (
+          <div className="drawer__note drawer__note--danger">
+            <Router size={14} /> Bloqueado en router ·{" "}
+            {device.router_block_method === "wifi-acl"
+              ? "Control de acceso Wi-Fi"
+              : device.router_block_method === "pause"
+                ? "Internet pausado"
+                : "Bloqueo de router"}
+          </div>
+        )}
 
         <div className="name-card">
           <div className="name-card__main">
@@ -444,32 +457,60 @@ export function DeviceDrawer({
             </button>
             <button
               type="button"
-              className="btn btn--danger"
+              className="btn btn--ghost"
               onClick={() => {
                 const extra =
                   device.linked_macs.length > 1
-                    ? " Se bloquearán todas las MAC vinculadas a esta identidad."
+                    ? " Se marcarán todas las MAC vinculadas a esta identidad."
                     : "";
-                if (window.confirm(`¿Bloquear ${deviceName(device)}?${extra}`)) onBlock(identifier);
+                if (
+                  window.confirm(
+                    `¿Marcar ${deviceName(device)} como bloqueado solo en el inventario? Esto no lo expulsa de la red.${extra}`,
+                  )
+                ) {
+                  onBlock(identifier);
+                }
               }}
               disabled={busy}
             >
-              <Ban size={16} /> {blocking ? "Bloqueando..." : "Bloquear"}
+              <Ban size={16} /> {blocking ? "Marcando..." : "Bloquear en inventario"}
             </button>
-            {routerStatus?.supports_block && device.mac && (
-              <button
-                type="button"
-                className="btn btn--danger"
-                onClick={() => {
-                  if (window.confirm(`¿Bloquear ${device.mac} en el router?`)) {
-                    onBlockRouter(identifier, device.mac ?? "");
-                  }
-                }}
-                disabled={busy}
-              >
-                <Router size={16} /> Bloquear en router
-              </button>
-            )}
+            {routerStatus?.supports_block &&
+              device.mac &&
+              !device.is_gateway &&
+              !device.is_local_host &&
+              (device.router_blocked ? (
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => {
+                    if (window.confirm(`¿Desbloquear ${deviceName(device)} en el router?`)) {
+                      onUnblockRouter(identifier, device.mac ?? "");
+                    }
+                  }}
+                  disabled={busy}
+                >
+                  <Router size={16} />{" "}
+                  {routerBusy ? "Desbloqueando..." : "Desbloquear en router"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn--danger"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `¿Bloquear ${deviceName(device)} en el router? Se aplicará en la red real.`,
+                      )
+                    ) {
+                      onBlockRouter(identifier, device.mac ?? "");
+                    }
+                  }}
+                  disabled={busy}
+                >
+                  <Router size={16} /> {routerBusy ? "Bloqueando..." : "Bloquear en router"}
+                </button>
+              ))}
             <button
               type="button"
               className="btn btn--ghost"
@@ -486,13 +527,15 @@ export function DeviceDrawer({
           <div className="drawer__hint">
             <ShieldCheck size={14} />
             Si un teléfono cambió su MAC privada, vincúlalo con su equipo conocido: el nombre,
-            la autorización y el bloqueo se comparten entre todas las MAC de la identidad.
-            Autorizar fija el perfil esperado para detectar cambios reales.
+            la autorización y el bloqueo de inventario se comparten entre todas las MAC de la
+            identidad. El bloqueo real en router se aplica a la MAC actual y se puede deshacer
+            con “Desbloquear en router”.
           </div>
           {routerStatus && !routerStatus.supports_block && (
             <p className="muted-text name-hint">
-              El bloqueo real no está disponible por API en este router. Para expulsar el equipo,
-              cambia la contraseña Wi-Fi o usa el panel del router.
+              {routerStatus.detected && routerStatus.connected
+                ? "Este firmware no expuso un método de bloqueo/desbloqueo real validado. Usa el panel del router o cambia la contraseña Wi-Fi."
+                : "Conecta el router en Ajustes → Router y DHCP para habilitar el bloqueo y desbloqueo real en la red."}
             </p>
           )}
         </div>

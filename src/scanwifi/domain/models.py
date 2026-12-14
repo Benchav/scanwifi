@@ -207,6 +207,8 @@ class DeviceProfile(BaseModel):
     router_band: str | None = None
     router_rssi: int | None = None
     router_active: bool | None = None
+    router_blocked: bool | None = None
+    router_block_method: str | None = None
     router_source: str | None = None
 
 

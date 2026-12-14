@@ -10,7 +10,13 @@ from urllib.parse import unquote
 
 import httpx
 
-from scanwifi.router.base import RouterClient, RouterCredentials, RouterInfo
+from scanwifi.router.base import (
+    RouterActionError,
+    RouterClient,
+    RouterCredentials,
+    RouterInfo,
+    RouterWifiNetwork,
+)
 
 MAC_RE = re.compile(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$", re.IGNORECASE)
 IP_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
@@ -129,9 +135,31 @@ def _parse_bool(value: Any) -> bool | None:
     if isinstance(value, (int, float)):
         return bool(value)
     lowered = str(value).strip().lower()
-    if lowered in {"1", "true", "yes", "online", "connected", "up", "active"}:
+    if lowered in {
+        "1",
+        "true",
+        "yes",
+        "online",
+        "connected",
+        "up",
+        "active",
+        "on",
+        "enabled",
+        "enable",
+    }:
         return True
-    if lowered in {"0", "false", "no", "offline", "disconnected", "down", "inactive"}:
+    if lowered in {
+        "0",
+        "false",
+        "no",
+        "offline",
+        "disconnected",
+        "down",
+        "inactive",
+        "off",
+        "disabled",
+        "disable",
+    }:
         return False
     return None
 
@@ -215,6 +243,8 @@ def _merge_client(existing: RouterClient, incoming: RouterClient) -> RouterClien
             if existing.lease_seconds is not None
             else incoming.lease_seconds
         ),
+        blocked=existing.blocked if existing.blocked is not None else incoming.blocked,
+        block_method=existing.block_method or incoming.block_method,
         source="hitron",
     )
 
@@ -252,6 +282,31 @@ def parse_client_payloads(payload: Any) -> list[RouterClient]:
     return clients
 
 
+def _looks_wireless(interface: str | None) -> bool:
+    if not interface:
+        return False
+    lowered = interface.lower()
+    return any(token in lowered for token in ("wireless", "wifi", "wi-fi", "802.11"))
+
+
+def _extract_ssid_list(payload: Any) -> list[dict[str, Any]]:
+    """Find the SSIDs_List array in a Hitron Wi-Fi configuration payload."""
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+    if not isinstance(payload, dict):
+        return []
+    lowered = {str(key).lower(): value for key, value in payload.items()}
+    for key in ("ssids_list", "ssid_list"):
+        value = lowered.get(key)
+        if isinstance(value, list):
+            return [item for item in value if isinstance(item, dict)]
+        if isinstance(value, dict):
+            found = _extract_ssid_list(value)
+            if found:
+                return found
+    return []
+
+
 class HitronProvider:
     """Local adapter for Hitron/CHITA JSON web interfaces.
 
@@ -275,6 +330,13 @@ class HitronProvider:
         self._working_endpoint: str | None = None
         self._serial: str | None = None
         self._tried_endpoints: list[str] = []
+        self._hosts_raw_by_mac: dict[str, dict[str, Any]] = {}
+        self._wifi_macs: set[str] = set()
+        self._csrf: str | None = None
+        self._ac_available = False
+        self._ac_block_type: str | None = None
+        self._ac_mesh_enable: str | None = None
+        self._ac_rules: list[dict[str, Any]] = []
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
@@ -283,7 +345,7 @@ class HitronProvider:
                 timeout=httpx.Timeout(8.0, connect=4.0),
                 follow_redirects=True,
                 headers={
-                    "User-Agent": "ScanWiFiJoshBen/0.4",
+                    "User-Agent": "ScanWiFiJoshBen/0.5",
                     "Accept": "application/json, text/javascript, */*; q=0.01",
                     "X-Requested-With": "XMLHttpRequest",
                 },
@@ -414,6 +476,379 @@ class HitronProvider:
             except (ValueError, json.JSONDecodeError):
                 return None
 
+    async def _put_model(
+        self,
+        client: httpx.AsyncClient,
+        endpoint: str,
+        model: dict[str, Any],
+    ) -> Any:
+        token = await self._get_csrf(client)
+        origin = self.base_url.rstrip("/")
+        headers = {
+            "Referer": f"{origin}/",
+            "Origin": origin,
+            "X-HTTP-Method-Override": "PUT",
+            "X-Requested-With": "XMLHttpRequest",
+            "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        }
+        data = {
+            "model": json.dumps(model, ensure_ascii=False),
+            "csrf": token,
+            "_method": "PUT",
+        }
+        try:
+            response = await client.post(endpoint, data=data, headers=headers)
+        except httpx.HTTPError as exc:
+            raise RouterActionError(f"No se pudo comunicar con el router: {exc}") from exc
+        if response.status_code >= 400:
+            raise RouterActionError(
+                f"El router rechazó la operación (HTTP {response.status_code})."
+            )
+        text = response.text.strip()
+        lower = text.lower()
+        if "<html" in lower or "<!doctype" in lower:
+            raise RouterActionError(
+                "El router devolvió la pantalla de inicio de sesión; vuelve a conectar."
+            )
+        payload: Any = None
+        if text.startswith(("{", "[", '"')):
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = None
+        if isinstance(payload, dict):
+            err_code = str(payload.get("errCode") or payload.get("errcode") or "").strip()
+            if err_code and err_code != "000":
+                err_msg = str(payload.get("errMsg") or payload.get("errmsg") or "").strip()
+                detail = f"{err_code} {err_msg}".strip()
+                raise RouterActionError(f"El router rechazó la operación ({detail}).")
+        if any(
+            token_text in lower
+            for token_text in (
+                "saving failed",
+                "save failed",
+                "invalid parameters",
+                "error_",
+            )
+        ):
+            raise RouterActionError("El router no pudo guardar el cambio.")
+        return payload
+
+    async def _get_csrf(self, client: httpx.AsyncClient) -> str:
+        payload = await self._fetch_json(client, "/1/Device/Users/CSRF")
+        if not isinstance(payload, dict):
+            raise RouterActionError(
+                "No se pudo obtener el token CSRF del router; vuelve a conectar."
+            )
+        token = str(payload.get("CSRF") or payload.get("csrf") or "").strip()
+        self._csrf = token
+        return token
+
+    def _remember_hosts(self, payload: Any, reset: bool = False) -> None:
+        raws = _extract_client_list(payload)
+        if not raws:
+            return
+        if reset:
+            self._hosts_raw_by_mac = {}
+        for raw in raws:
+            mac = _normalize_router_mac(
+                _pick(raw, "macaddr", "macaddress", "mac_address", "mac", "hwaddr")
+            )
+            if not mac:
+                continue
+            existing = self._hosts_raw_by_mac.get(mac)
+            current = dict(raw)
+            if existing is None:
+                self._hosts_raw_by_mac[mac] = current
+                continue
+            merged = dict(existing)
+            for key, value in current.items():
+                if key not in merged or merged[key] in (None, ""):
+                    merged[key] = value
+            existing_ip = _pick(existing, "ip", "ipaddr")
+            current_ip = _pick(current, "ip", "ipaddr")
+            if IP_RE.match(str(current_ip or "")) and not IP_RE.match(str(existing_ip or "")):
+                for key, value in current.items():
+                    if key.lower() in ("ip", "ipaddr", "ipaddress", "address", "comnum"):
+                        merged[key] = value
+            self._hosts_raw_by_mac[mac] = merged
+
+    def _remember_wifi_clients(self, payload: Any, reset: bool = False) -> None:
+        if reset:
+            self._wifi_macs = set()
+        for raw in _extract_client_list(payload):
+            mac = _normalize_router_mac(
+                _pick(raw, "mac", "macaddr", "macaddress", "mac_address")
+            )
+            if mac:
+                self._wifi_macs.add(mac)
+
+    async def _load_access_control(self, client: httpx.AsyncClient) -> bool:
+        status_payload = await self._fetch_json(client, "/1/Device/WiFi/AccessControl/Status")
+        acl_payload = await self._fetch_json(client, "/1/Device/WiFi/AccessControl")
+        if not isinstance(status_payload, dict) or not isinstance(acl_payload, dict):
+            self._ac_available = False
+            self._ac_block_type = None
+            self._ac_mesh_enable = None
+            self._ac_rules = []
+            return False
+        block_type = _pick(status_payload, "blocktype") or _pick(acl_payload, "blocktype")
+        mesh = _pick(status_payload, "meshenable") or _pick(acl_payload, "meshenable")
+        self._ac_block_type = str(block_type or "Allow All")
+        self._ac_mesh_enable = str(mesh or "0")
+        raw_rules = _pick(acl_payload, "rules_list", "ruleslist") or []
+        self._ac_rules = (
+            [dict(item) for item in raw_rules if isinstance(item, dict)]
+            if isinstance(raw_rules, list)
+            else []
+        )
+        self._ac_available = True
+        return True
+
+    async def _refresh_hosts_only(self, client: httpx.AsyncClient) -> None:
+        payload = await self._fetch_json(client, "/1/Device/Hosts")
+        if isinstance(payload, (dict, list)):
+            self._remember_hosts(payload, reset=True)
+
+    async def _refresh_router_state(self, client: httpx.AsyncClient) -> None:
+        await self._refresh_hosts_only(client)
+        wifi_payload = await self._fetch_json(client, "/1/Device/WiFi/Client")
+        if isinstance(wifi_payload, (dict, list)):
+            self._remember_wifi_clients(wifi_payload, reset=True)
+        await self._load_access_control(client)
+
+    @staticmethod
+    def _rule_mac(rule: dict[str, Any]) -> str | None:
+        return _normalize_router_mac(
+            _pick(rule, "macaddr", "mac", "macaddress", "mac_address")
+        )
+
+    @classmethod
+    def _find_acl_rule(cls, rules: list[dict[str, Any]], mac: str) -> int | None:
+        for index, rule in enumerate(rules):
+            if cls._rule_mac(rule) == mac:
+                return index
+        return None
+
+    @staticmethod
+    def _new_acl_rule(mac: str, hostname: str | None) -> dict[str, Any]:
+        label = decode_router_text(hostname) or mac
+        return {
+            "hostName": _js_escape(label.lower()),
+            "macAddr": mac.upper(),
+            "managed": "YES",
+            "allowChange": True,
+        }
+
+    def _is_acl_blocked(self, mac: str, interface: str | None = None) -> bool:
+        if not self._ac_available:
+            return False
+        block_type = (self._ac_block_type or "").strip().lower()
+        in_rules = self._find_acl_rule(self._ac_rules, mac) is not None
+        if block_type == "block listed":
+            return in_rules
+        if block_type == "allow listed":
+            wireless = mac in self._wifi_macs or _looks_wireless(interface)
+            return wireless and not in_rules
+        return False
+
+    @staticmethod
+    def _is_host_paused(raw: dict[str, Any] | None) -> bool:
+        if not raw:
+            return False
+        paused_flag = _parse_bool(_pick(raw, "paused"))
+        if paused_flag is not None:
+            return paused_flag
+        action = str(_pick(raw, "action") or "").strip().lower()
+        return action in {"pause", "paused"}
+
+    def _supports_pause(self) -> bool:
+        for raw in self._hosts_raw_by_mac.values():
+            enabled = _pick(raw, "appenable")
+            if enabled is not None and str(enabled).strip().upper() == "TRUE":
+                return True
+        return False
+
+    def _annotate_clients(self, clients: list[RouterClient]) -> None:
+        for client in clients:
+            if not client.mac:
+                continue
+            raw = self._hosts_raw_by_mac.get(client.mac)
+            interface = client.interface_type or (
+                decode_router_text(_pick(raw, "connecttype")) if raw else None
+            )
+            acl_blocked = self._is_acl_blocked(client.mac, interface)
+            paused = self._is_host_paused(raw)
+            client.blocked = bool(acl_blocked or paused)
+            client.block_method = "wifi-acl" if acl_blocked else "pause" if paused else None
+
+    async def _save_access_control(
+        self,
+        client: httpx.AsyncClient,
+        block_type: str,
+        rules: list[dict[str, Any]],
+    ) -> None:
+        clean_rules = [
+            {key: value for key, value in rule.items() if key.lower() != "id"}
+            for rule in rules
+        ]
+        model = {"blockType": block_type, "Rules_List": clean_rules, "id": 1}
+        await self._put_model(client, "/1/Device/WiFi/AccessControl", model)
+        await self._load_access_control(client)
+
+    async def _block_with_access_control(
+        self,
+        client: httpx.AsyncClient,
+        mac: str,
+        hostname: str | None,
+    ) -> bool:
+        if not await self._load_access_control(client):
+            return False
+        if str(self._ac_mesh_enable or "0").strip() == "1":
+            raise RouterActionError(
+                "El control de acceso Wi-Fi del router está en modo solo lectura (Mesh)."
+            )
+        block_type = (self._ac_block_type or "Allow All").strip()
+        rules = [dict(rule) for rule in self._ac_rules]
+        target_index = self._find_acl_rule(rules, mac)
+        new_mode = block_type
+        changed = False
+        normalized_mode = block_type.lower()
+        if normalized_mode == "block listed":
+            if target_index is None:
+                rules.append(self._new_acl_rule(mac, hostname))
+                changed = True
+        elif normalized_mode == "allow listed":
+            if target_index is not None:
+                rules.pop(target_index)
+                changed = True
+        else:
+            new_mode = "Block Listed"
+            if target_index is None:
+                rules.append(self._new_acl_rule(mac, hostname))
+            changed = True
+        if changed:
+            await self._save_access_control(client, new_mode, rules)
+        if not self._is_acl_blocked(mac, "Wireless"):
+            raise RouterActionError("El router no confirmó el bloqueo Wi-Fi del dispositivo.")
+        return True
+
+    async def _unblock_with_access_control(
+        self,
+        client: httpx.AsyncClient,
+        mac: str,
+        hostname: str | None,
+    ) -> bool:
+        if not await self._load_access_control(client):
+            return False
+        if str(self._ac_mesh_enable or "0").strip() == "1":
+            raise RouterActionError(
+                "El control de acceso Wi-Fi del router está en modo solo lectura (Mesh)."
+            )
+        block_type = (self._ac_block_type or "Allow All").strip()
+        rules = [dict(rule) for rule in self._ac_rules]
+        target_index = self._find_acl_rule(rules, mac)
+        changed = False
+        normalized_mode = block_type.lower()
+        if normalized_mode == "block listed":
+            if target_index is not None:
+                rules.pop(target_index)
+                changed = True
+        elif normalized_mode == "allow listed" and target_index is None:
+            rules.append(self._new_acl_rule(mac, hostname))
+            changed = True
+        if changed:
+            await self._save_access_control(client, block_type, rules)
+        if self._is_acl_blocked(mac, "Wireless"):
+            raise RouterActionError(
+                "El router no confirmó el desbloqueo Wi-Fi del dispositivo."
+            )
+        return True
+
+    async def _block_with_pause(
+        self,
+        client: httpx.AsyncClient,
+        mac: str,
+        hostname: str | None,
+    ) -> bool:
+        del hostname
+        raw = self._hosts_raw_by_mac.get(mac)
+        if raw is None:
+            return False
+        app_enable = _pick(raw, "appenable")
+        if app_enable is not None and str(app_enable).strip().upper() != "TRUE":
+            raise RouterActionError("El router no permite pausar Internet en este dispositivo.")
+        if self._is_host_paused(raw):
+            return True
+        model = dict(raw)
+        model["id"] = "1"
+        model["action"] = "Pause"
+        await self._put_model(client, "/1/Device/Hosts/Pause", model)
+        await self._refresh_hosts_only(client)
+        updated = self._hosts_raw_by_mac.get(mac)
+        if updated is None or not self._is_host_paused(updated):
+            raise RouterActionError(
+                "El router no confirmó la pausa de Internet del dispositivo."
+            )
+        return True
+
+    async def _unblock_with_pause(self, client: httpx.AsyncClient, mac: str) -> bool:
+        raw = self._hosts_raw_by_mac.get(mac)
+        if raw is None or not self._is_host_paused(raw):
+            return False
+        app_enable = _pick(raw, "appenable")
+        if app_enable is not None and str(app_enable).strip().upper() != "TRUE":
+            raise RouterActionError(
+                "El router no permite reanudar Internet en este dispositivo."
+            )
+        model = dict(raw)
+        model["id"] = "1"
+        model["action"] = "Resume"
+        await self._put_model(client, "/1/Device/Hosts/Pause", model)
+        await self._refresh_hosts_only(client)
+        updated = self._hosts_raw_by_mac.get(mac)
+        if updated is not None and self._is_host_paused(updated):
+            raise RouterActionError(
+                "El router no confirmó la reanudación de Internet del dispositivo."
+            )
+        return True
+
+    async def get_wifi_networks(self) -> list[RouterWifiNetwork]:
+        if not self._authenticated:
+            return []
+        if self.info is None:
+            await self.detect()
+        client = await self._get_client()
+        payload = await self._fetch_json(client, "/1/Device/WiFi/SSIDs")
+        if not isinstance(payload, dict):
+            return []
+        networks: list[RouterWifiNetwork] = []
+        for raw in _extract_ssid_list(payload):
+            ssid = decode_router_text(_pick(raw, "ssidname", "ssid", "name"))
+            if not ssid:
+                continue
+            password = (
+                decode_router_text(_pick(raw, "passphrase", "pass_phrase", "password", "key"))
+                or ""
+            )
+            security = decode_router_text(
+                _pick(raw, "authmode", "secumode", "security", "encrypttype", "encryption")
+            )
+            band = decode_router_text(_pick(raw, "band", "frequency"))
+            enabled = _parse_bool(_pick(raw, "wlsenable", "enable", "enabled", "wlsonoff"))
+            networks.append(
+                RouterWifiNetwork(
+                    ssid=ssid,
+                    password=password,
+                    security=security,
+                    band=band,
+                    enabled=enabled is not False,
+                )
+            )
+        if self.info is not None and networks:
+            self.info.supports_wifi_password = True
+        return networks
+
     async def get_clients(self) -> list[RouterClient]:
         if not self._authenticated:
             return []
@@ -421,6 +856,8 @@ class HitronProvider:
             await self.detect()
         client = await self._get_client()
         self._tried_endpoints = []
+        self._hosts_raw_by_mac = {}
+        self._wifi_macs = set()
 
         endpoints: list[str] = []
         if self._working_endpoint:
@@ -441,22 +878,37 @@ class HitronProvider:
                 continue
             if endpoint in WIFI_CLIENT_ENDPOINTS:
                 wifi_clients = merge_router_clients(wifi_clients, parsed)
+                self._remember_wifi_clients(payload)
                 working = working or endpoint
                 continue
             hosts_clients = merge_router_clients(hosts_clients, parsed)
+            self._remember_hosts(payload)
             working = endpoint
             # Once the full Hitron host table is available, also enrich it with the
             # Wi-Fi client table (band/RSSI) when the firmware exposes it.
             if endpoint in HOSTS_ENDPOINTS:
                 wifi_payload = await self._fetch_json(client, "/1/Device/WiFi/Client")
-                if wifi_payload is not None:
+                if isinstance(wifi_payload, (dict, list)):
                     wifi_clients = merge_router_clients(
                         wifi_clients,
                         parse_client_payloads(wifi_payload),
                     )
+                    self._remember_wifi_clients(wifi_payload)
                 break
 
+        await self._load_access_control(client)
         clients = merge_router_clients(hosts_clients, wifi_clients)
+        self._annotate_clients(clients)
+        acl_supported = (
+            self._ac_available
+            and str(self._ac_mesh_enable or "0").strip() != "1"
+        )
+        pause_supported = self._supports_pause()
+        if self.info is not None:
+            self.info.supports_wifi_access_control = acl_supported
+            self.info.supports_pause = pause_supported
+            self.info.supports_block = acl_supported or pause_supported
+            self.info.supports_unblock = acl_supported or pause_supported
         if clients:
             self._working_endpoint = working
             if self.info is not None:
@@ -473,5 +925,105 @@ class HitronProvider:
         return []
 
     async def block_client(self, mac: str) -> bool:
-        del mac
-        return False
+        normalized = _normalize_router_mac(mac)
+        if not self._authenticated or not normalized:
+            raise RouterActionError("El router no está autenticado.")
+        if self.info is None:
+            await self.detect()
+        client = await self._get_client()
+        await self._refresh_router_state(client)
+        raw = self._hosts_raw_by_mac.get(normalized)
+        hostname = (
+            decode_router_text(_pick(raw, "hostname", "host_name", "name"))
+            if raw is not None
+            else None
+        )
+        interface = (
+            decode_router_text(_pick(raw, "connecttype", "interface"))
+            if raw is not None
+            else None
+        )
+        wireless = normalized in self._wifi_macs or _looks_wireless(interface)
+        if raw is not None and interface and not wireless:
+            method_order: tuple[str, ...] = ("pause",)
+        else:
+            method_order = ("wifi-acl", "pause")
+        errors: list[str] = []
+        for method in method_order:
+            try:
+                if method == "wifi-acl":
+                    if await self._block_with_access_control(client, normalized, hostname):
+                        return True
+                elif await self._block_with_pause(client, normalized, hostname):
+                    return True
+            except RouterActionError as exc:
+                errors.append(str(exc))
+        if errors:
+            raise RouterActionError("; ".join(dict.fromkeys(errors)))
+        raise RouterActionError(
+            "El router no expone un método de bloqueo compatible con este dispositivo."
+        )
+
+    async def unblock_client(self, mac: str) -> bool:
+        normalized = _normalize_router_mac(mac)
+        if not self._authenticated or not normalized:
+            raise RouterActionError("El router no está autenticado.")
+        if self.info is None:
+            await self.detect()
+        client = await self._get_client()
+        await self._refresh_router_state(client)
+        raw = self._hosts_raw_by_mac.get(normalized)
+        hostname = (
+            decode_router_text(_pick(raw, "hostname", "host_name", "name"))
+            if raw is not None
+            else None
+        )
+        interface = (
+            decode_router_text(_pick(raw, "connecttype", "interface"))
+            if raw is not None
+            else None
+        )
+        wireless = normalized in self._wifi_macs or _looks_wireless(interface)
+        effective_interface = interface or ("Wireless" if wireless else None)
+        acl_supported = (
+            self._ac_available
+            and str(self._ac_mesh_enable or "0").strip() != "1"
+        )
+        pause_supported = raw is not None and (
+            _pick(raw, "appenable") is None
+            or str(_pick(raw, "appenable")).strip().upper() == "TRUE"
+        )
+        errors: list[str] = []
+        changed = False
+        acl_blocked = acl_supported and self._is_acl_blocked(normalized, effective_interface)
+        if acl_blocked:
+            try:
+                await self._unblock_with_access_control(client, normalized, hostname)
+                changed = True
+            except RouterActionError as exc:
+                errors.append(str(exc))
+        if raw is not None and self._is_host_paused(raw):
+            try:
+                if await self._unblock_with_pause(client, normalized):
+                    changed = True
+            except RouterActionError as exc:
+                errors.append(str(exc))
+        if errors and not changed:
+            raise RouterActionError("; ".join(dict.fromkeys(errors)))
+        if not acl_supported and not pause_supported:
+            raise RouterActionError("El router no expone un método de desbloqueo compatible.")
+        await self._refresh_router_state(client)
+        raw_after = self._hosts_raw_by_mac.get(normalized)
+        interface_after = (
+            decode_router_text(_pick(raw_after, "connecttype", "interface"))
+            if raw_after is not None
+            else effective_interface
+        )
+        still_acl = self._is_acl_blocked(
+            normalized,
+            interface_after or ("Wireless" if wireless else None),
+        )
+        still_paused = self._is_host_paused(raw_after)
+        if still_acl or still_paused:
+            raise RouterActionError("El router no confirmó el desbloqueo del dispositivo.")
+        return True

@@ -20,11 +20,17 @@ from scanwifi.domain.models import (
     TrustRecord,
     TrustStatus,
 )
-from scanwifi.router import RouterClient
+from scanwifi.router import (
+    RouterClient,
+    RouterInfo,
+    RouterManager,
+    RouterWifiNetwork,
+)
 from scanwifi.storage.sqlite_repo import SqliteTrustRepository
 from scanwifi.web.app import create_app
 from scanwifi.web.presence import PresenceSession
 from scanwifi.web.schemas import WifiStatus
+from scanwifi.web.wifi import WifiSecret
 
 
 def _build_report() -> ScanReport:
@@ -434,6 +440,199 @@ def test_resolve_name_endpoint_persists_evidence_and_diagnostics(
         )
         assert persisted["display_name"] == "Telefono de Ana"
         assert persisted["name_source"] == "mdns"
+
+
+def test_wifi_credentials_endpoint_returns_qr_without_cache(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr("scanwifi.web.app.get_wifi_status", _fake_wifi)
+    monkeypatch.setattr(
+        "scanwifi.web.app.get_local_wifi_credentials",
+        lambda force=True: WifiSecret(
+            ssid="TestNet",
+            password="Clave;Segura,1",
+            security="WPA2-Personal",
+            source="windows",
+        ),
+    )
+    app = create_app(db_path=tmp_path / "wifi-credentials.db", static_dir=tmp_path / "no-static")
+    with TestClient(app) as client:
+        response = client.post("/api/wifi/credentials")
+        assert response.status_code == 200
+        assert "no-store" in response.headers["cache-control"]
+        payload = response.json()
+        assert payload["ssid"] == "TestNet"
+        assert payload["password"] == "Clave;Segura,1"
+        assert payload["security"] == "WPA2-Personal"
+        assert payload["source"] == "windows"
+        assert payload["qr_payload"] == r"WIFI:T:WPA;S:TestNet;P:Clave\;Segura\,1;H:false;;"
+        assert payload["qr_svg_data_uri"].startswith("data:image/svg+xml")
+
+
+def test_wifi_credentials_endpoint_falls_back_to_router(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    def fail_local(force: bool = True) -> WifiSecret:
+        del force
+        raise RuntimeError("No hay una conexión Wi-Fi activa en este equipo.")
+
+    monkeypatch.setattr("scanwifi.web.app.get_local_wifi_credentials", fail_local)
+    monkeypatch.setattr(
+        "scanwifi.web.app.get_wifi_status",
+        lambda include_nearby=True, force=False: WifiStatus(connected=False),
+    )
+
+    async def fake_networks(self: RouterManager) -> list[RouterWifiNetwork]:
+        del self
+        return [
+            RouterWifiNetwork(
+                ssid="RouterNet",
+                password="RouterPass",
+                security="WPA2-Personal",
+                enabled=True,
+            )
+        ]
+
+    monkeypatch.setattr(RouterManager, "get_wifi_networks", fake_networks)
+    app = create_app(db_path=tmp_path / "wifi-router.db", static_dir=tmp_path / "no-static")
+    with TestClient(app) as client:
+        response = client.post("/api/wifi/credentials")
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["ssid"] == "RouterNet"
+        assert payload["password"] == "RouterPass"
+        assert payload["source"] == "router"
+        assert payload["qr_payload"] == "WIFI:T:WPA;S:RouterNet;P:RouterPass;H:false;;"
+
+
+def test_router_block_and_unblock_updates_inventory_after_confirmation(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr("scanwifi.web.app.get_wifi_status", _fake_wifi)
+    db_path = tmp_path / "router-block.db"
+    repository = SqliteTrustRepository(db_path)
+    repository.initialize()
+    repository.record_scan(_build_report())
+    app = create_app(db_path=db_path, static_dir=tmp_path / "no-static")
+    manager: RouterManager = app.state.router_manager
+    manager.info = RouterInfo(
+        provider="hitron",
+        base_url="http://192.168.1.1",
+        model="CHITA3.1 (1B)",
+        supports_client_list=True,
+        supports_block=True,
+        supports_unblock=True,
+        supports_wifi_access_control=True,
+    )
+    target = "A4:83:E7:44:55:66"
+    manager.clients = [
+        RouterClient(
+            mac=target,
+            ip="192.168.1.25",
+            hostname="iPhone",
+            active=True,
+            blocked=False,
+            source="hitron",
+        )
+    ]
+
+    async def fake_block(mac: str) -> bool:
+        del mac
+        manager.clients = [
+            RouterClient(
+                mac=target,
+                ip="192.168.1.25",
+                hostname="iPhone",
+                active=True,
+                blocked=True,
+                block_method="wifi-acl",
+                source="hitron",
+            )
+        ]
+        return True
+
+    async def fake_unblock(mac: str) -> bool:
+        del mac
+        manager.clients = [
+            RouterClient(
+                mac=target,
+                ip="192.168.1.25",
+                hostname="iPhone",
+                active=True,
+                blocked=False,
+                source="hitron",
+            )
+        ]
+        return True
+
+    async def fake_refresh(gateway: str | None = None) -> RouterInfo | None:
+        del gateway
+        return manager.info
+
+    monkeypatch.setattr(manager, "block_client", fake_block)
+    monkeypatch.setattr(manager, "unblock_client", fake_unblock)
+    monkeypatch.setattr(manager, "refresh", fake_refresh)
+    with TestClient(app) as client:
+        gateway_block = client.post(
+            "/api/router/block",
+            json={"mac": "AA:BB:CC:DD:EE:01"},
+        )
+        assert gateway_block.status_code == 400
+        local_block = client.post(
+            "/api/router/block",
+            json={"mac": "AA:BB:CC:DD:EE:10"},
+        )
+        assert local_block.status_code == 400
+
+        initial = client.get("/api/scans/latest").json()
+        phone = next(item for item in initial["devices"] if item["mac"] == target)
+        assert phone["router_blocked"] is False
+
+        blocked = client.post("/api/router/block", json={"mac": target})
+        assert blocked.status_code == 200
+        assert "control de acceso Wi-Fi" in blocked.json()["message"]
+        blocked_phone = next(
+            item for item in blocked.json()["report"]["devices"] if item["mac"] == target
+        )
+        assert blocked_phone["trust_status"] == "INTRUSO"
+        assert blocked_phone["router_blocked"] is True
+        assert blocked_phone["router_block_method"] == "wifi-acl"
+        record = repository.get_by_mac(target)
+        assert record is not None
+        assert record.trusted is False
+        assert "Bloqueado en router" in (record.notes or "")
+
+        unblocked = client.post("/api/router/unblock", json={"mac": target})
+        assert unblocked.status_code == 200
+        unblocked_phone = next(
+            item for item in unblocked.json()["report"]["devices"] if item["mac"] == target
+        )
+        assert unblocked_phone["trust_status"] == "AUTORIZADO"
+        assert unblocked_phone["router_blocked"] is False
+        record = repository.get_by_mac(target)
+        assert record is not None
+        assert record.trusted is True
+        assert "Desbloqueado en router" in (record.notes or "")
+
+        async def failing_block(mac: str) -> bool:
+            del mac
+            manager._error = "El router rechazó la operación."  # noqa: SLF001
+            return False
+
+        monkeypatch.setattr(manager, "block_client", failing_block)
+        failed = client.post("/api/router/block", json={"mac": target})
+        assert failed.status_code == 502
+        record = repository.get_by_mac(target)
+        assert record is not None
+        assert record.trusted is True
+
+        assert manager.info is not None
+        manager.info.supports_block = False
+        unsupported = client.post("/api/router/block", json={"mac": target})
+        assert unsupported.status_code == 409
 
 
 async def test_presence_session_detects_disappearance() -> None:

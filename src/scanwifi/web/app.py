@@ -85,6 +85,7 @@ from scanwifi.web.schemas import (
     SpeedTestJobResponse,
     TrafficSample,
     TrustRequest,
+    WifiCredentialsView,
     WifiStatus,
 )
 from scanwifi.web.schemas import RouterCredentials as RouterCredentialsSchema
@@ -95,7 +96,12 @@ from scanwifi.web.speedtest import (
     install_ookla_cli,
 )
 from scanwifi.web.traffic import TrafficMonitor
-from scanwifi.web.wifi import get_wifi_status
+from scanwifi.web.wifi import (
+    build_wifi_qr_payload,
+    get_local_wifi_credentials,
+    get_wifi_status,
+    render_wifi_qr_data_uri,
+)
 
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 DEFAULT_DB_PATH = Path("data") / "scanwifi.db"
@@ -195,6 +201,9 @@ def _router_status_view(manager: RouterManager, gateway: str | None) -> RouterSt
         gateway_ip=gateway,
         supports_client_list=bool(info and info.supports_client_list),
         supports_block=bool(info and info.supports_block),
+        supports_unblock=bool(info and info.supports_unblock),
+        supports_wifi_access_control=bool(info and info.supports_wifi_access_control),
+        supports_pause=bool(info and info.supports_pause),
         supports_wifi_password=bool(info and info.supports_wifi_password),
         connected=manager.connected,
         error=manager.error,
@@ -208,6 +217,8 @@ def _router_status_view(manager: RouterManager, gateway: str | None) -> RouterSt
                 band=client.band,
                 rssi=client.rssi,
                 lease_seconds=client.lease_seconds,
+                blocked=client.blocked,
+                block_method=client.block_method,
                 source=client.source,
             )
             for client in manager.clients
@@ -227,6 +238,88 @@ def _resolve_device(
             if device.ip == wanted or (normalized and device.mac == normalized):
                 return device
     return repo.get_last_device(wanted)
+
+
+def _safe_device_alias(device: DeviceProfile | None) -> str:
+    if device is None:
+        return ""
+    for value in (device.alias, device.display_name, device.hostname):
+        if (
+            value
+            and not is_probable_generated_label(value)
+            and not is_generic_name(value)
+        ):
+            return value
+    return ""
+
+
+def _router_method_label(method: str | None) -> str:
+    if method == "wifi-acl":
+        return "control de acceso Wi-Fi"
+    if method == "pause":
+        return "pausa de Internet"
+    return "router"
+
+
+def _update_router_block_record(
+    repository: SqliteTrustRepository,
+    report: ScanReport | None,
+    mac: str,
+    blocked: bool,
+    method: str | None,
+) -> None:
+    """Keep the local inventory in sync only after the router confirms a change."""
+    device = _resolve_device(report, repository, mac)
+    existing = repository.get_by_mac(mac)
+    now = datetime.now(UTC)
+    label = _router_method_label(method)
+    note = f"{'Bloqueado' if blocked else 'Desbloqueado'} en router ({label})"
+    if existing is not None:
+        alias = existing.alias or _safe_device_alias(device)
+        repository.upsert(
+            existing.model_copy(
+                update={
+                    "alias": alias,
+                    "trusted": not blocked,
+                    "last_ip": device.ip if device is not None else existing.last_ip,
+                    "notes": note,
+                    "last_seen": now,
+                }
+            )
+        )
+        return
+    if device is None:
+        return
+    repository.upsert(
+        TrustRecord(
+            mac=mac,
+            alias=_safe_device_alias(device),
+            owner=device.owner,
+            expected_category=device.category,
+            expected_os=device.os_family,
+            trusted=not blocked,
+            fingerprint_id=device.fingerprint_id,
+            identity_id=device.identity_id,
+            last_ip=device.ip,
+            notes=note,
+            first_seen=device.first_seen or now,
+            last_seen=now,
+        )
+    )
+
+
+def _is_protected_router_target(
+    device: DeviceProfile | None,
+    mac: str,
+    context: NetworkContext | None,
+) -> bool:
+    if device is not None and (device.is_local_host or device.is_gateway):
+        return True
+    return bool(
+        context is not None
+        and context.local_mac
+        and normalize_mac(context.local_mac) == mac
+    )
 
 
 def _enrich_report(
@@ -268,6 +361,8 @@ def _enrich_report(
         device.router_band = client.band
         device.router_rssi = client.rssi
         device.router_active = client.active
+        device.router_blocked = client.blocked
+        device.router_block_method = client.block_method
         device.router_source = client.source
         if not device.connection_type and client.interface_type:
             interface_lower = client.interface_type.lower()
@@ -526,6 +621,67 @@ def create_app(
     async def wifi(include_nearby: bool = True, force: bool = False) -> WifiStatus:
         return await asyncio.to_thread(get_wifi_status, include_nearby, force)
 
+    @app.post("/api/wifi/credentials", response_model=WifiCredentialsView)
+    async def wifi_credentials(request: Request, response: Response) -> WifiCredentialsView:
+        local_error: str | None = None
+        try:
+            secret = await asyncio.to_thread(get_local_wifi_credentials)
+            ssid = secret.ssid
+            password = secret.password
+            security = secret.security
+            source = secret.source
+        except (RuntimeError, OSError) as exc:
+            local_error = str(exc)
+            manager: RouterManager = request.app.state.router_manager
+            networks = await manager.get_wifi_networks()
+            current_ssid: str | None = None
+            try:
+                wifi_status = await asyncio.to_thread(get_wifi_status, False, True)
+                current_ssid = wifi_status.ssid
+            except Exception:
+                current_ssid = None
+            chosen = None
+            if networks:
+                if current_ssid:
+                    chosen = next(
+                        (
+                            network
+                            for network in networks
+                            if network.enabled
+                            and network.ssid.casefold() == current_ssid.casefold()
+                        ),
+                        None,
+                    )
+                if chosen is None:
+                    chosen = next(
+                        (network for network in networks if network.enabled),
+                        None,
+                    ) or networks[0]
+            if chosen is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"{local_error} Conecta el router en Ajustes → Router y DHCP "
+                        "o consulta el panel del router."
+                    ),
+                ) from exc
+            ssid = chosen.ssid
+            password = chosen.password
+            security = chosen.security
+            source = "router"
+        payload = build_wifi_qr_payload(ssid, password, security)
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+        return WifiCredentialsView(
+            ssid=ssid,
+            password=password,
+            security=security,
+            source=source,
+            qr_payload=payload,
+            qr_svg_data_uri=render_wifi_qr_data_uri(payload),
+        )
+
     @app.get("/api/network/traffic", response_model=TrafficSample)
     async def traffic(request: Request) -> TrafficSample:
         try:
@@ -592,21 +748,103 @@ def create_app(
         )
         return _router_status_view(manager, context.gateway_ip)
 
+    def _router_block_unavailable(manager: RouterManager) -> str:
+        if manager.info is None or not manager.connected:
+            return (
+                "Conecta el router en Ajustes → Router y DHCP para habilitar "
+                "el bloqueo real."
+            )
+        return (
+            "Este router no expone un método de bloqueo/desbloqueo real validado. "
+            "Usa el panel del router o cambia la contraseña Wi-Fi."
+        )
+
     @app.post("/api/router/block", response_model=ActionResponse)
     async def router_block(payload: RouterBlockRequest, request: Request) -> ActionResponse:
+        mac = normalize_mac(payload.mac)
+        if not mac:
+            raise HTTPException(status_code=400, detail="MAC inválida.")
+        repository = _repo(request)
+        report = await asyncio.to_thread(_latest_report, request, repository)
+        device = await asyncio.to_thread(_resolve_device, report, repository, mac)
+        try:
+            context = await request.app.state.context_cache.get()
+        except RuntimeError:
+            context = None
+        if _is_protected_router_target(device, mac, context):
+            raise HTTPException(
+                status_code=400,
+                detail="No se puede bloquear el equipo local ni la puerta de enlace.",
+            )
         manager: RouterManager = request.app.state.router_manager
         if manager.info is None or not manager.info.supports_block:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "Este router no expone un bloqueo por API validado. "
-                    "Usa el panel del router o cambia la contrasena Wi-Fi."
-                ),
-            )
-        blocked = await manager.block_client(payload.mac)
+            raise HTTPException(status_code=409, detail=_router_block_unavailable(manager))
+        blocked = await manager.block_client(mac)
         if not blocked:
-            raise HTTPException(status_code=502, detail="El router no confirmo el bloqueo.")
-        return ActionResponse(ok=True, message="Dispositivo bloqueado en el router")
+            raise HTTPException(
+                status_code=502,
+                detail=manager.error or "El router no confirmó el bloqueo.",
+            )
+        await manager.refresh()
+        method = next(
+            (
+                client.block_method
+                for client in manager.clients
+                if client.mac and normalize_mac(client.mac) == mac
+            ),
+            None,
+        )
+        await asyncio.to_thread(
+            _update_router_block_record,
+            repository,
+            report,
+            mac,
+            True,
+            method,
+        )
+        updated = await asyncio.to_thread(_latest_report, request, repository)
+        if updated is not None:
+            request.app.state.presence_manager.update_report(updated)
+        label = _router_method_label(method)
+        return ActionResponse(
+            ok=True,
+            message=f"Dispositivo bloqueado en router ({label})",
+            report=updated,
+        )
+
+    @app.post("/api/router/unblock", response_model=ActionResponse)
+    async def router_unblock(payload: RouterBlockRequest, request: Request) -> ActionResponse:
+        mac = normalize_mac(payload.mac)
+        if not mac:
+            raise HTTPException(status_code=400, detail="MAC inválida.")
+        manager: RouterManager = request.app.state.router_manager
+        if manager.info is None or not manager.info.supports_unblock:
+            raise HTTPException(status_code=409, detail=_router_block_unavailable(manager))
+        repository = _repo(request)
+        report = await asyncio.to_thread(_latest_report, request, repository)
+        unblocked = await manager.unblock_client(mac)
+        if not unblocked:
+            raise HTTPException(
+                status_code=502,
+                detail=manager.error or "El router no confirmó el desbloqueo.",
+            )
+        await manager.refresh()
+        await asyncio.to_thread(
+            _update_router_block_record,
+            repository,
+            report,
+            mac,
+            False,
+            None,
+        )
+        updated = await asyncio.to_thread(_latest_report, request, repository)
+        if updated is not None:
+            request.app.state.presence_manager.update_report(updated)
+        return ActionResponse(
+            ok=True,
+            message="Dispositivo desbloqueado en router",
+            report=updated,
+        )
 
     @app.post("/api/scan", response_model=ScanJobResponse, status_code=202)
     async def start_scan(payload: ScanRequest, request: Request) -> ScanJobResponse:

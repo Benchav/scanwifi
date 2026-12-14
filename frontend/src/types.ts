@@ -100,6 +100,8 @@ export interface DeviceProfile {
   router_band: string | null;
   router_rssi: number | null;
   router_active: boolean | null;
+  router_blocked: boolean | null;
+  router_block_method: string | null;
   router_source: string | null;
 }
 
@@ -299,6 +301,8 @@ export interface RouterClient {
   band: string | null;
   rssi: number | null;
   lease_seconds: number | null;
+  blocked: boolean | null;
+  block_method: string | null;
   source: string;
 }
 
@@ -311,11 +315,23 @@ export interface RouterStatus {
   gateway_ip: string | null;
   supports_client_list: boolean;
   supports_block: boolean;
+  supports_unblock: boolean;
+  supports_wifi_access_control: boolean;
+  supports_pause: boolean;
   supports_wifi_password: boolean;
   connected: boolean;
   error: string | null;
   clients: RouterClient[];
   checked_at: string;
+}
+
+export interface WifiCredentials {
+  ssid: string;
+  password: string;
+  security: string | null;
+  source: string;
+  qr_payload: string;
+  qr_svg_data_uri: string;
 }
 
 export interface SpeedTestEngineStatus {

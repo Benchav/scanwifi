@@ -382,6 +382,7 @@ export default function App() {
         onResolveName={(identifier) => void dashboard.resolveDeviceName(identifier)}
         onBlock={(identifier) => void dashboard.blockDevice(identifier)}
         onBlockRouter={(identifier, mac) => void dashboard.blockRouter(identifier, mac)}
+        onUnblockRouter={(identifier, mac) => void dashboard.unblockRouter(identifier, mac)}
         onRemove={(identifier) => {
           void dashboard.removeDevice(identifier);
           setSelectedIdentifier(null);

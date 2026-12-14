@@ -26,7 +26,9 @@ Combina un motor Python asíncrono (ARP, ICMP, TCP, mDNS, SSDP/UPnP, WSD, NetBIO
 - **Identidades multi-MAC:** vincula una MAC privada rotada con un equipo conocido; el nombre, la autorización y el bloqueo se comparten entre sus MAC.
 - **Modelo de confianza honesto:** los equipos nuevos o con MAC aleatoria nueva se marcan como `NO RECONOCIDO`; solo los bloqueados explícitamente son `INTRUSO`.
 - **Modo validación por presencia:** apaga el Wi-Fi de un dispositivo desconocido, observa cuál desaparece y asígnale su nombre real.
-- **Integración de router global:** TR-064 genérico, Hitron/CHITA con endpoints locales `/1/Device/Hosts` y `/1/Device/WiFi/Client`, importación de listas DHCP y proveedores opcionales.
+- **Contraseña Wi-Fi y conexión por QR:** muestra bajo demanda la contraseña de la red actual desde Windows (`netsh`) o desde el router Hitron autenticado, y genera un código QR local para conectar teléfonos. Nunca se guarda en SQLite ni reportes.
+- **Integración de router global:** TR-064 genérico, Hitron/CHITA con endpoints locales `/1/Device/Hosts`, `/1/Device/WiFi/Client`, `/1/Device/WiFi/SSIDs` y `/1/Device/WiFi/AccessControl`, importación de listas DHCP y proveedores opcionales.
+- **Bloqueo y desbloqueo real en router:** usa control de acceso Wi-Fi (`Block Listed`/`Allow Listed`) o pausa/reanudación de Internet por host, con confirmación por relectura del estado del router. El botón “Desbloquear en router” revierte el bloqueo real.
 - **Acciones de seguridad:** bloqueo real en router cuando la API lo permite; guía y generación segura para cambiar la contraseña Wi-Fi.
 - **Precisión opcional:** Nmap y Npcap/Scapy se detectan y se usan si están instalados.
 - **Speedtest oficial:** CLI de Ookla para Windows con descarga autorizada desde la fuente oficial; fallback nativo identificado.
@@ -39,7 +41,7 @@ Combina un motor Python asíncrono (ARP, ICMP, TCP, mDNS, SSDP/UPnP, WSD, NetBIO
 
 - **Resumen**: botón de escaneo, progreso en tiempo real, radar, KPIs de red, tarjeta de red, test de velocidad, tráfico en vivo y tabla de dispositivos.
 - **Dispositivos**: búsqueda, filtros, ordenación, ficha técnica, diagnóstico de nombres, evidencia, puertos, servicios, vinculación de identidades y acciones de confianza.
-- **Wi-Fi**: conexión actual, SSID, BSSID, banda, canal, RSSI, seguridad, velocidad de enlace, redes cercanas y ocupación de canales.
+- **Wi-Fi**: conexión actual, SSID, BSSID, banda, canal, RSSI, seguridad, velocidad de enlace, redes cercanas, ocupación de canales, contraseña bajo demanda y código QR para conectar.
 - **Velocidad**: Speedtest.net con bajada, subida, ping, jitter, proveedor, servidor e historial.
 - **Historial**: escaneos anteriores y evolución de la velocidad.
 - **Ajustes**: línea base, catálogo OUI, exportaciones y diagnóstico.
@@ -154,11 +156,12 @@ Así puedes vincular un teléfono que oculta su nombre sin instalar nada en él.
 ### Router y bloqueo real
 
 - **TR-064:** estándar para routers compatibles; obtiene hostname, MAC, IP, interfaz y estado.
-- **Hitron/CHITA3.1:** detección de modelo y firmware por la API local; lectura real de `/1/Device/Hosts` y `/1/Device/WiFi/Client` tras el login local. Si el firmware no devuelve clientes, el panel lo informa sin inventar datos.
+- **Hitron/CHITA3.1:** detección de modelo y firmware por la API local; lectura real de `/1/Device/Hosts`, `/1/Device/WiFi/Client` y `/1/Device/WiFi/SSIDs` tras el login local. Si el firmware no devuelve clientes, el panel lo informa sin inventar datos.
 - **Importación:** pega JSON/CSV con MAC, IP y hostname desde cualquier router sin API.
-- **Bloqueo en router:** solo se habilita si el adaptador tiene una operación validada.
+- **Bloqueo real en router:** tras conectar las credenciales locales, el panel detecta control de acceso Wi-Fi (`/1/Device/WiFi/AccessControl`) y pausa de Internet (`/1/Device/Hosts/Pause`). Solo muestra éxito si el router confirma el cambio al releer su estado.
+- **Desbloqueo real en router:** en la ficha del dispositivo bloqueado aparece **Desbloquear en router**; revierte la regla Wi-Fi o reanuda Internet y actualiza el inventario local.
+- **Bloquear en inventario:** el botón “Bloquear en inventario” solo marca el estado local; no expulsa al dispositivo de la red.
 - **Cambio de contraseña Wi-Fi:** flujo guiado con WPA3/WPA2-AES, WPS desactivado y nueva línea base. El panel no cambia la contraseña silenciosamente.
-- **Bloquear en el proyecto** no expulsa al dispositivo; solo lo marca en el inventario.
 
 ## Modos de escaneo
 
@@ -191,13 +194,13 @@ La API se sirve en `http://127.0.0.1:8765/api` y la documentación interactiva e
 | Grupo | Endpoints |
 | :--- | :--- |
 | Estado | `GET /api/health`, `GET /api/system` |
-| Red | `GET /api/network`, `GET /api/wifi`, `GET /api/network/traffic` |
+| Red | `GET /api/network`, `GET /api/wifi`, `POST /api/wifi/credentials`, `GET /api/network/traffic` |
 | Escaneo | `POST /api/scan`, `GET /api/scan/{id}`, `GET /api/scan/{id}/events`, `POST /api/scan/{id}/cancel` |
 | Reportes | `GET /api/scans/latest`, `GET /api/scans`, `GET /api/scans/{id}` |
 | Dispositivos | `GET /api/devices/{ip_o_mac}`, `POST /api/devices/{id}/trust` (acepta `link_to_mac`), `PUT /api/devices/{id}/alias`, `POST /api/devices/{id}/resolve-name`, `POST /api/devices/{id}/block`, `DELETE /api/devices/{id}` |
 | Identidades | `GET /api/identities` |
 | Validación | `POST /api/validation/start?duration=180`, `GET /api/validation/{id}`, `POST /api/validation/{id}/stop` |
-| Router | `GET /api/router`, `POST /api/router/configure`, `POST /api/router/refresh`, `POST /api/router/import`, `POST /api/router/block` |
+| Router | `GET /api/router`, `POST /api/router/configure`, `POST /api/router/refresh`, `POST /api/router/import`, `POST /api/router/block`, `POST /api/router/unblock` |
 | Inventario | `POST /api/baseline` |
 | Velocidad | `POST /api/speedtest`, `GET /api/speedtest/{id}`, `GET /api/speedtest/{id}/events`, `GET /api/speedtest/latest`, `GET /api/speedtest/history`, `GET /api/speedtest/engine`, `POST /api/speedtest/install-cli` |
 | Exportación | `GET /api/export?format=csv\|json\|md` |
@@ -239,7 +242,9 @@ El panel muestra la evidencia y “Nombre no expuesto” cuando no hay dato real
 - Las peticiones de descubrimiento están limitadas a la subred privada local.
 - Los descriptores UPnP/WSD tienen límites de tamaño y bloqueo de `DOCTYPE`/`ENTITY`.
 - Las credenciales del router se mantienen solo en memoria del servidor local; no se guardan en SQLite, reportes ni git.
-- El bloqueo real y el cambio de contraseña requieren una API compatible y confirmación explícita.
+- El bloqueo real, el desbloqueo real y el cambio de contraseña requieren una API compatible y confirmación explícita.
+- La contraseña Wi-Fi se devuelve solo al pulsar explícitamente el botón, con cabeceras `no-store`, sin guardarse en SQLite, reportes ni logs.
+- El QR contiene la contraseña Wi-Fi; se genera localmente y se limpia de la pantalla al pulsar “Ocultar”.
 - El modo presencia solo sondea IPs de la red local.
 
 ## Desarrollo

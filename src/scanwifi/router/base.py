@@ -6,6 +6,21 @@ from dataclasses import dataclass
 from typing import Protocol
 
 
+class RouterActionError(RuntimeError):
+    """Raised when a router write operation is unsupported or not confirmed."""
+
+
+@dataclass(slots=True)
+class RouterWifiNetwork:
+    """Wi-Fi network credentials exposed by an authenticated router."""
+
+    ssid: str
+    password: str
+    security: str | None = None
+    band: str | None = None
+    enabled: bool = True
+
+
 @dataclass(slots=True)
 class RouterClient:
     """Client record reported by a router's DHCP/association table."""
@@ -18,6 +33,8 @@ class RouterClient:
     band: str | None = None
     rssi: int | None = None
     lease_seconds: int | None = None
+    blocked: bool | None = None
+    block_method: str | None = None
     source: str = "router"
 
 
@@ -32,6 +49,9 @@ class RouterInfo:
     firmware: str | None = None
     supports_client_list: bool = False
     supports_block: bool = False
+    supports_unblock: bool = False
+    supports_wifi_access_control: bool = False
+    supports_pause: bool = False
     supports_wifi_password: bool = False
     error: str | None = None
 

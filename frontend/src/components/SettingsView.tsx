@@ -105,6 +105,14 @@ export function SettingsView({
                 "Identidades multi-MAC",
                 "Vincula una MAC privada rotada con su equipo conocido y conserva su nombre.",
               ],
+              [
+                "Contraseña Wi-Fi y QR",
+                "Muestra la clave bajo demanda y genera un QR local para conectar teléfonos.",
+              ],
+              [
+                "Bloqueo real en router",
+                "Control de acceso Wi-Fi o pausa de Internet con bloqueo y desbloqueo verificados.",
+              ],
             ].map(([title, detail]) => (
               <div className="capability-row" key={title}>
                 <span className="capability-row__check">

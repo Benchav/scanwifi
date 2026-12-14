@@ -38,11 +38,16 @@ El estado se recalcula contra el inventario actual cada vez que se consulta un r
 
 Si un dispositivo no expone nombre, el panel no inventa uno: muestra `Nombre no expuesto`, IP, MAC, fabricante, tipo, servicios, primera/ultima vez y, si el router lo permite, banda/RSSI. Para vincularlo con un equipo fisico se usa **Validar por presencia**: apagar el Wi-Fi del equipo y observar que IP desaparece.
 
-## Bloqueo y contrasena
+## Bloqueo y desbloqueo
 
-- **Marcar como bloqueado en el proyecto** solo afecta al inventario y las alertas.
-- **Bloquear en router** solo aparece si el proveedor expone una operacion validada.
-- **Cambiar contrasena Wi-Fi** es un flujo guiado; no se ejecuta silenciosamente.
+- **Bloquear en inventario** solo afecta al inventario local y las alertas; no expulsa al dispositivo de la red.
+- **Bloquear en router** solo aparece si el router autenticado expone un metodo validado:
+  - Control de acceso Wi-Fi (`/1/Device/WiFi/AccessControl`) con politicas `Allow All`, `Block Listed` y `Allow Listed`.
+  - Pausa de Internet (`/1/Device/Hosts/Pause`) para hosts conectados.
+- Antes de escribir se obtiene el token CSRF; despues se relee el estado del router para confirmar el cambio. Si el router no confirma, la app devuelve error y no cambia el inventario local.
+- **Desbloquear en router** revierte la regla Wi-Fi o envia `Resume` a la pausa, verifica el estado y actualiza el inventario local.
+- No se permite bloquear desde la app el equipo local ni la puerta de enlace.
+- **Cambiar contrasena Wi-Fi** es un flujo guiado; no se ejecuta silenciosamente. La contrasena Wi-Fi actual se puede consultar bajo demanda y compartir por QR sin guardarla en disco.
 - El bloqueo MAC no es infalible frente a MAC privada. La contrasena Wi-Fi con WPA3/WPA2-AES, WPS desactivado y firmware actualizado es la medida recomendada.
 - Las credenciales del router se mantienen solo en memoria del backend local y no se guardan en SQLite.
 

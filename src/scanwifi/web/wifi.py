@@ -10,6 +10,9 @@ import threading
 import time
 import unicodedata
 from collections import defaultdict
+from dataclasses import dataclass
+
+import segno
 
 from scanwifi.web.schemas import WifiNetwork, WifiStatus
 
@@ -238,6 +241,172 @@ def parse_wifi_networks_output(output: str) -> list[WifiNetwork]:
         key=lambda item: item.signal_percent or 0,
         reverse=True,
     )
+
+
+@dataclass(slots=True)
+class WifiSecret:
+    """Wi-Fi credentials revealed only on explicit user request."""
+
+    ssid: str
+    password: str
+    security: str | None = None
+    source: str = "windows"
+
+
+def parse_wifi_profile_key(output: str) -> tuple[str | None, str | None, str | None]:
+    """Parse `netsh wlan show profile ... key=clear` in Spanish or English.
+
+    Returns (key_content, authentication, encryption). Key content is empty for
+    open networks that do not store a passphrase.
+    """
+    values: dict[str, str] = {}
+    for key, value in _key_value_pairs(output):
+        lower = key.lower()
+        if lower in (
+            "contenido de la clave",
+            "key content",
+            "autenticacion",
+            "authentication",
+            "cifrado",
+            "cipher",
+            "encryption",
+        ) and key not in values:
+            values[key] = value
+
+    key_content = None
+    for key in ("contenido de la clave", "key content"):
+        candidate = values.get(key)
+        if candidate is not None and candidate.strip():
+            if candidate.strip().lower() in ("ausente", "absent", "not present", "ninguno"):
+                key_content = ""
+            else:
+                key_content = candidate
+            break
+    authentication = values.get("autenticacion") or values.get("authentication")
+    encryption = values.get("cifrado") or values.get("cipher") or values.get("encryption")
+    return key_content, authentication, encryption
+
+
+def _get_windows_wifi_secret(ssid: str, status: WifiStatus) -> WifiSecret:
+    try:
+        output = _run_netsh("show", "profile", f"name={ssid}", "key=clear")
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"No se pudo consultar el perfil Wi-Fi en Windows: {exc}") from exc
+    key_content, authentication, _ = parse_wifi_profile_key(output)
+    security = status.authentication or authentication
+    open_network = any(
+        token in _normalize_label(security or "")
+        for token in ("abierta", "open", "ninguna", "none")
+    )
+    if key_content:
+        password = key_content
+    elif open_network:
+        password = ""
+    else:
+        raise RuntimeError("Windows no expuso la contraseña guardada de esta red Wi-Fi.")
+    return WifiSecret(
+        ssid=ssid,
+        password=password,
+        security=security,
+        source="windows",
+    )
+
+
+def _get_linux_wifi_secret(ssid: str, status: WifiStatus) -> WifiSecret:
+    try:
+        active = subprocess.run(
+            ["nmcli", "-t", "-f", "NAME,TYPE", "connection", "show", "--active"],
+            capture_output=True,
+            timeout=6,
+            check=False,
+            text=True,
+            errors="ignore",
+        )
+        connection_name: str | None = None
+        for line in (active.stdout or "").splitlines():
+            parts = _split_nmcli_line(line)
+            if len(parts) >= 2 and parts[-1].strip() == "802-11-wireless":
+                connection_name = ":".join(parts[:-1]).strip()
+                break
+        if connection_name:
+            psk = subprocess.run(
+                [
+                    "nmcli",
+                    "-s",
+                    "-g",
+                    "802-11-wireless-security.psk",
+                    "connection",
+                    "show",
+                    connection_name,
+                ],
+                capture_output=True,
+                timeout=6,
+                check=False,
+                text=True,
+                errors="ignore",
+            )
+            password = (psk.stdout or "").strip()
+            if password:
+                return WifiSecret(
+                    ssid=ssid,
+                    password=password,
+                    security=status.authentication,
+                    source="linux",
+                )
+    except (OSError, subprocess.SubprocessError):
+        pass
+    raise RuntimeError("No se pudo leer la contraseña Wi-Fi desde NetworkManager.")
+
+
+def get_local_wifi_credentials(force: bool = True) -> WifiSecret:
+    """Read the current PC Wi-Fi password without persisting or logging it."""
+    status = get_wifi_status(include_nearby=False, force=force)
+    if not status.connected or not status.ssid:
+        raise RuntimeError("No hay una conexión Wi-Fi activa en este equipo.")
+    system = platform.system().lower()
+    if system == "windows":
+        return _get_windows_wifi_secret(status.ssid, status)
+    if system == "linux":
+        return _get_linux_wifi_secret(status.ssid, status)
+    raise RuntimeError("La lectura de contraseña Wi-Fi no está implementada en este sistema.")
+
+
+def _escape_wifi_qr_field(value: str) -> str:
+    return "".join(
+        f"\\{char}" if char in ('\\', ';', ',', ':', '"') else char
+        for char in value
+    )
+
+
+def wifi_qr_security_type(security: str | None, password: str) -> str:
+    """Map a Windows/router security label to the ZXing Wi-Fi QR type."""
+    normalized = _normalize_label(security or "")
+    if not password and any(
+        token in normalized for token in ("abierta", "open", "ningun", "none", "nopass")
+    ):
+        return "nopass"
+    if "wep" in normalized:
+        return "WEP"
+    if not normalized and not password:
+        return "nopass"
+    return "WPA"
+
+
+def build_wifi_qr_payload(ssid: str, password: str, security: str | None) -> str:
+    """Build a standard Wi-Fi QR payload with proper field escaping."""
+    qr_type = wifi_qr_security_type(security, password)
+    return (
+        f"WIFI:T:{qr_type};"
+        f"S:{_escape_wifi_qr_field(ssid)};"
+        f"P:{_escape_wifi_qr_field(password)};"
+        "H:false;;"
+    )
+
+
+def render_wifi_qr_data_uri(payload: str) -> str:
+    """Render a local SVG data URI QR code without external services."""
+    qr = segno.make(payload, error="m")
+    return qr.svg_data_uri(scale=5, border=2, dark="#0b1622", light="#ffffff")
 
 
 def _detect_windows_wifi(include_nearby: bool) -> WifiStatus:

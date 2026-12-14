@@ -190,6 +190,17 @@ class PresenceStartResponse(BaseModel):
     session: PresenceSessionView
 
 
+class WifiCredentialsView(BaseModel):
+    """Explicitly revealed Wi-Fi credentials and a scannable QR code."""
+
+    ssid: str
+    password: str
+    security: str | None = None
+    source: str = "windows"
+    qr_payload: str
+    qr_svg_data_uri: str
+
+
 class RouterClientView(BaseModel):
     """A client reported by the router's DHCP/association table."""
 
@@ -201,6 +212,8 @@ class RouterClientView(BaseModel):
     band: str | None = None
     rssi: int | None = None
     lease_seconds: int | None = None
+    blocked: bool | None = None
+    block_method: str | None = None
     source: str = "router"
 
 
@@ -215,6 +228,9 @@ class RouterStatusView(BaseModel):
     gateway_ip: str | None = None
     supports_client_list: bool = False
     supports_block: bool = False
+    supports_unblock: bool = False
+    supports_wifi_access_control: bool = False
+    supports_pause: bool = False
     supports_wifi_password: bool = False
     connected: bool = False
     error: str | None = None

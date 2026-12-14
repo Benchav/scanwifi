@@ -13,6 +13,7 @@ import type {
   SpeedTestEngineStatus,
   SpeedTestHistory,
   TrafficSample,
+  WifiCredentials,
   WifiStatus,
 } from "./types";
 
@@ -53,6 +54,10 @@ export const api = {
   health: () => request<Record<string, unknown>>("/health"),
   network: () => request<NetworkOverview>("/network"),
   wifi: (force = false) => request<WifiStatus>(`/wifi?include_nearby=true&force=${force}`),
+  wifiCredentials: () =>
+    request<WifiCredentials>("/wifi/credentials", {
+      method: "POST",
+    }),
   traffic: () => request<TrafficSample>("/network/traffic"),
   latestScan: () => request<ScanReport | null>("/scans/latest"),
   scans: (limit = 30) => request<ScanRunSummary[]>(`/scans?limit=${limit}`),
@@ -138,6 +143,11 @@ export const api = {
     }),
   blockInRouter: (mac: string) =>
     request<ActionResponse>("/router/block", {
+      method: "POST",
+      body: JSON.stringify({ mac }),
+    }),
+  unblockInRouter: (mac: string) =>
+    request<ActionResponse>("/router/unblock", {
       method: "POST",
       body: JSON.stringify({ mac }),
     }),

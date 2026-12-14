@@ -212,6 +212,9 @@ export function DeviceTable({ devices, onSelect, compact = false }: DeviceTableP
                             </em>
                           )}
                           {device.is_new && <em className="new-chip">Nuevo</em>}
+                          {device.router_blocked && (
+                            <em className="new-chip new-chip--router">Bloqueado en router</em>
+                          )}
                         </span>
                       </div>
                     </div>

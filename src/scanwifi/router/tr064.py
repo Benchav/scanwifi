@@ -7,7 +7,12 @@ import xml.etree.ElementTree as ET
 import httpx
 from httpx import BasicAuth
 
-from scanwifi.router.base import RouterClient, RouterCredentials, RouterInfo
+from scanwifi.router.base import (
+    RouterClient,
+    RouterCredentials,
+    RouterInfo,
+    RouterWifiNetwork,
+)
 
 TR064_PORTS = (49000, 5000, 8089)
 SERVICE_TYPE = "urn:dslforum-org:service:Hosts:1"
@@ -230,3 +235,10 @@ class Tr064Provider:
     async def block_client(self, mac: str) -> bool:
         del mac
         return False
+
+    async def unblock_client(self, mac: str) -> bool:
+        del mac
+        return False
+
+    async def get_wifi_networks(self) -> list[RouterWifiNetwork]:
+        return []

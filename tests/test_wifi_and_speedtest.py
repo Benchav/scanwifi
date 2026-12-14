@@ -4,13 +4,44 @@ from __future__ import annotations
 
 import pytest
 
+from scanwifi.web import wifi as wifi_module
+from scanwifi.web.schemas import WifiStatus
 from scanwifi.web.speedtest import (
     SpeedTestError,
     SpeedTestServer,
     _parse_client_config,
     _parse_servers,
 )
-from scanwifi.web.wifi import parse_wifi_interfaces_output, parse_wifi_networks_output
+from scanwifi.web.wifi import (
+    build_wifi_qr_payload,
+    get_local_wifi_credentials,
+    parse_wifi_interfaces_output,
+    parse_wifi_networks_output,
+    parse_wifi_profile_key,
+    render_wifi_qr_data_uri,
+    wifi_qr_security_type,
+)
+
+PROFILE_SAMPLE_SPANISH = """
+    Configuracion de interfaz inalambrica "LauNetwork1"
+        Conexion: Perfil
+        Autenticacion          : WPA2-Personal
+        Cifrado                : CCMP
+        Contenido de la clave  : MiClave&Segura*2026
+"""
+
+PROFILE_SAMPLE_ENGLISH = """
+    Wireless Profile "HomeNet"
+        Authentication         : WPA3-Personal
+        Cipher                 : CCMP
+        Key Content            : MyEnglishPass!42
+"""
+
+PROFILE_SAMPLE_OPEN = """
+    Wireless Profile "Cafe"
+        Authentication         : Open
+        Cipher                 : None
+"""
 
 INTERFACES_SAMPLE = """
     Nombre                   : Wi-Fi
@@ -97,6 +128,72 @@ def test_parse_wifi_disconnected() -> None:
     )
     assert status.connected is False
     assert "desconectada" in (status.error or "").lower()
+
+
+def test_parse_wifi_profile_key_spanish_and_english() -> None:
+    key, auth, cipher = parse_wifi_profile_key(PROFILE_SAMPLE_SPANISH)
+    assert key == "MiClave&Segura*2026"
+    assert auth == "WPA2-Personal"
+    assert cipher == "CCMP"
+    key_en, auth_en, cipher_en = parse_wifi_profile_key(PROFILE_SAMPLE_ENGLISH)
+    assert key_en == "MyEnglishPass!42"
+    assert auth_en == "WPA3-Personal"
+    assert cipher_en == "CCMP"
+    key_open, auth_open, _ = parse_wifi_profile_key(PROFILE_SAMPLE_OPEN)
+    assert key_open is None
+    assert auth_open == "Open"
+
+
+def test_get_local_wifi_credentials_windows(monkeypatch) -> None:
+    status = WifiStatus(
+        connected=True,
+        ssid="LauNetwork1",
+        authentication="WPA2-Personal",
+    )
+    monkeypatch.setattr(wifi_module, "get_wifi_status", lambda **kwargs: status)
+    monkeypatch.setattr(wifi_module.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(
+        wifi_module,
+        "_run_netsh",
+        lambda *args, **kwargs: PROFILE_SAMPLE_SPANISH,
+    )
+    secret = get_local_wifi_credentials()
+    assert secret.ssid == "LauNetwork1"
+    assert secret.password == "MiClave&Segura*2026"
+    assert secret.security == "WPA2-Personal"
+    assert secret.source == "windows"
+
+    open_status = WifiStatus(connected=True, ssid="Cafe", authentication="Abierta")
+    monkeypatch.setattr(wifi_module, "get_wifi_status", lambda **kwargs: open_status)
+    monkeypatch.setattr(
+        wifi_module,
+        "_run_netsh",
+        lambda *args, **kwargs: PROFILE_SAMPLE_OPEN,
+    )
+    open_secret = get_local_wifi_credentials()
+    assert open_secret.password == ""
+    assert wifi_qr_security_type(open_secret.security, open_secret.password) == "nopass"
+
+
+def test_get_local_wifi_credentials_requires_active_wifi(monkeypatch) -> None:
+    monkeypatch.setattr(
+        wifi_module,
+        "get_wifi_status",
+        lambda **kwargs: WifiStatus(connected=False),
+    )
+    with pytest.raises(RuntimeError, match="No hay una conexión Wi-Fi activa"):
+        get_local_wifi_credentials()
+
+
+def test_wifi_qr_payload_escapes_fields_and_security_types() -> None:
+    payload = build_wifi_qr_payload('Casa;WiFi', 'pass:123,4"5\\6', "WPA2-Personal")
+    assert payload == r'WIFI:T:WPA;S:Casa\;WiFi;P:pass\:123\,4\"5\\6;H:false;;'
+    assert build_wifi_qr_payload("Cafe", "", "Abierta").startswith("WIFI:T:nopass;")
+    assert wifi_qr_security_type("WEP", "clave") == "WEP"
+    assert wifi_qr_security_type("WPA3-Personal", "clave") == "WPA"
+    data_uri = render_wifi_qr_data_uri(payload)
+    assert data_uri.startswith("data:image/svg+xml")
+    assert "svg" in data_uri.lower()
 
 
 def test_speedtest_parse_client_config() -> None:

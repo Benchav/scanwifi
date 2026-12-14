@@ -1906,6 +1906,11 @@ a {
   vertical-align: 1px;
 }
 
+.new-chip--router {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
 .name-source-chip {
   display: inline-block;
   margin-left: 6px;
@@ -2568,6 +2573,15 @@ a {
   line-height: 1.5;
 }
 
+.drawer__note--danger {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(255, 95, 126, 0.08);
+  border-color: rgba(255, 95, 126, 0.18);
+  color: #ff9fb3;
+}
+
 .drawer__grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3007,6 +3021,92 @@ a {
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
   gap: 22px;
+}
+
+.wifi-credentials__content {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.wifi-password-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(45, 226, 166, 0.18);
+  background: rgba(45, 226, 166, 0.05);
+}
+
+.wifi-password-row span {
+  display: block;
+  color: var(--muted-2);
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.wifi-password-row strong {
+  display: block;
+  margin-top: 4px;
+  color: var(--green);
+  font-size: 0.92rem;
+  overflow-wrap: anywhere;
+}
+
+.wifi-qr-card {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: rgba(4, 12, 19, 0.3);
+}
+
+.wifi-qr-card img {
+  width: 210px;
+  height: 210px;
+  padding: 6px;
+  border-radius: 10px;
+  background: #ffffff;
+  flex: none;
+}
+
+.wifi-qr-card > div {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.wifi-qr-card strong {
+  font-size: 1.05rem;
+}
+
+.wifi-qr-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.wifi-qr-card em {
+  color: var(--amber);
+  font-size: 0.7rem;
+  font-style: normal;
+  line-height: 1.5;
+}
+
+.wifi-qr-card small {
+  color: var(--muted-2);
+  font-size: 0.65rem;
 }
 
 .wifi-current__body {

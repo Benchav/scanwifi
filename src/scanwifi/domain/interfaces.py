@@ -83,6 +83,10 @@ class TrustRepository(Protocol):
         """Return the custom name assigned to a MAC address."""
         ...
 
+    def get_identity_macs(self, mac: str) -> list[str]:
+        """Return all MACs linked to the same identity as this MAC."""
+        ...
+
     def record_scan(self, report: ScanReport) -> None:
         """Persist scan summary and per-device observation history."""
         ...

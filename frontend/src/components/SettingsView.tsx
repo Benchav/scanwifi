@@ -97,6 +97,14 @@ export function SettingsView({
               ["NetBIOS / LLMNR / SNMP", "Nombres de equipo, grupos de trabajo y firmware."],
               ["Puertos y banners", "HTTP, SSH, SMB, RDP, RTSP, AirPlay, Cast, impresión y NAS."],
               ["Evidencia ponderada", "Cada clasificación incluye la señal que la justifica."],
+              [
+                "Diagnóstico de nombres",
+                "Muestra qué protocolo respondió, qué nombre expuso y cuáles no respondieron.",
+              ],
+              [
+                "Identidades multi-MAC",
+                "Vincula una MAC privada rotada con su equipo conocido y conserva su nombre.",
+              ],
             ].map(([title, detail]) => (
               <div className="capability-row" key={title}>
                 <span className="capability-row__check">
@@ -260,8 +268,9 @@ export function SettingsView({
             <Database size={18} />
           </div>
           <p className="panel-copy">
-            Autoriza todos los dispositivos del último escaneo para que cualquier equipo nuevo sea
-            marcado automáticamente como intruso.
+            Autoriza todos los dispositivos del último escaneo. Cualquier equipo nuevo se marcará
+            como <strong>No reconocido</strong> para que decidas si es tuyo; solo los bloqueados
+            explícitamente aparecen como intrusos.
           </p>
           <button
             type="button"

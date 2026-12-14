@@ -55,6 +55,9 @@ export function HistoryView({ scans, speedHistory, onOpenScan }: HistoryViewProp
                     <span className="is-green">
                       <strong>{scan.authorized_count}</strong> autorizados
                     </span>
+                    <span className={scan.unrecognized_count > 0 ? "is-violet" : ""}>
+                      <strong>{scan.unrecognized_count ?? 0}</strong> no reconocidos
+                    </span>
                     <span className={scan.intruder_count > 0 ? "is-red" : ""}>
                       <strong>{scan.intruder_count}</strong> intrusos
                     </span>

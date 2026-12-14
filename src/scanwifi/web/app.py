@@ -28,7 +28,9 @@ from scanwifi.discovery.arp_table import normalize_mac
 from scanwifi.discovery.network_info import detect_dns_servers, detect_network_context
 from scanwifi.domain.models import (
     ConfidenceLevel,
+    DeviceIdentityGroup,
     DeviceProfile,
+    HostCandidate,
     NameCandidate,
     NetworkContext,
     ScanReport,
@@ -36,6 +38,11 @@ from scanwifi.domain.models import (
     SortField,
     SpeedTestResult,
     TrustRecord,
+)
+from scanwifi.engine.name_diagnostics import (
+    apply_name_signals,
+    build_name_diagnostics,
+    replace_router_diagnostic,
 )
 from scanwifi.engine.naming import (
     is_generic_name,
@@ -57,6 +64,7 @@ from scanwifi.web.jobs import (
     ScanJobManager,
     SpeedTestJobManager,
 )
+from scanwifi.web.name_resolution import probe_device_names
 from scanwifi.web.presence import PresenceManager
 from scanwifi.web.schemas import (
     ActionResponse,
@@ -275,9 +283,15 @@ def _enrich_report(
         if hostname and not is_generic_name(hostname) and not is_probable_generated_label(
             hostname
         ):
-            device.name_candidates.append(
-                NameCandidate(value=hostname, source="router", weight=96)
+            already_known = any(
+                candidate.source == "router"
+                and candidate.value.casefold() == hostname.casefold()
+                for candidate in device.name_candidates
             )
+            if not already_known:
+                device.name_candidates.append(
+                    NameCandidate(value=hostname, source="router", weight=96)
+                )
             if not device.display_name and not (
                 device.alias and not is_probable_generated_label(device.alias)
             ):
@@ -286,10 +300,18 @@ def _enrich_report(
                 device.name_confidence = ConfidenceLevel.MEDIUM
             if not device.hostname:
                 device.hostname = hostname
+    router_has_data = bool(router_clients)
     for device in enriched.devices:
         sanitize_profile_names(device)
         apply_manual_alias(device, repository)
         reconcile_profile_trust(device, repository, config, has_baseline)
+        if device.name_diagnostics:
+            replace_router_diagnostic(device, router_has_data)
+        else:
+            device.name_diagnostics = build_name_diagnostics(
+                device,
+                router_has_data=router_has_data,
+            )
         if device.is_local_host:
             if wifi is not None and wifi.connected:
                 device.connection_type = "Wi-Fi"
@@ -698,40 +720,108 @@ def create_app(
                 status_code=400,
                 detail="No se pudo resolver una MAC valida para este dispositivo.",
             )
+        link_target = normalize_mac(payload.link_to_mac) if payload.link_to_mac else None
+        if link_target and not payload.trusted:
+            raise HTTPException(
+                status_code=400,
+                detail="No se puede bloquear y vincular un dispositivo en la misma operación.",
+            )
         now = datetime.now(UTC)
+        existing = repository.get_by_mac(mac)
+        target_record = repository.get_by_mac(link_target) if link_target else None
+        if link_target and target_record is None:
+            raise HTTPException(
+                status_code=404,
+                detail="El dispositivo de referencia no existe en el inventario.",
+            )
+        if target_record is not None and not target_record.trusted:
+            raise HTTPException(
+                status_code=400,
+                detail="No se puede vincular a un dispositivo bloqueado.",
+            )
         manual_alias = (
             device.alias
             if device.alias and not is_probable_generated_label(device.alias)
             else None
         )
-        alias = payload.alias or manual_alias or device.display_name or device.hostname or ""
-        if alias and is_probable_generated_label(alias):
-            alias = ""
-        existing = repository.get_by_mac(mac)
+        new_manual = repository.get_device_alias(mac)
+        target_manual = (
+            repository.get_device_alias(target_record.mac) if target_record is not None else None
+        )
+        fallback_alias = manual_alias or device.display_name or device.hostname or ""
+        if fallback_alias and is_probable_generated_label(fallback_alias):
+            fallback_alias = ""
+        if target_record is not None:
+            target_alias = target_record.alias
+            if target_alias and is_probable_generated_label(target_alias):
+                target_alias = ""
+            alias = payload.alias or new_manual or target_manual or target_alias or fallback_alias
+        else:
+            alias = payload.alias or manual_alias or device.display_name or device.hostname or ""
+            if alias and is_probable_generated_label(alias):
+                alias = ""
+        identity_id = existing.identity_id if existing else None
+        if target_record is not None:
+            identity_id = await asyncio.to_thread(
+                repository.ensure_identity,
+                target_record.mac,
+                alias or target_manual or target_record.alias or None,
+                payload.owner or target_record.owner,
+            )
+        expected_category = (
+            target_record.expected_category
+            if target_record is not None and target_record.expected_category
+            else device.category
+        )
+        expected_os = (
+            target_record.expected_os
+            if target_record is not None and target_record.expected_os
+            else device.os_family
+        )
         note = (
-            "Autorizado desde Scan WiFi JoshBen"
+            "Vinculado y autorizado desde Scan WiFi JoshBen"
+            if payload.trusted and target_record is not None
+            else "Autorizado desde Scan WiFi JoshBen"
             if payload.trusted
             else "Bloqueado desde el panel"
         )
         record = TrustRecord(
             mac=mac,
             alias=alias,
-            owner=payload.owner or (existing.owner if existing else None),
-            expected_category=device.category,
-            expected_os=device.os_family,
+            owner=payload.owner
+            or (target_record.owner if target_record is not None else None)
+            or (existing.owner if existing else None),
+            expected_category=expected_category,
+            expected_os=expected_os,
             trusted=payload.trusted,
             fingerprint_id=device.fingerprint_id or (existing.fingerprint_id if existing else None),
+            identity_id=identity_id,
             last_ip=device.ip,
             notes=note,
             first_seen=existing.first_seen if existing else (device.first_seen or now),
             last_seen=now,
         )
-        if payload.alias:
-            await asyncio.to_thread(repository.set_device_alias, mac, payload.alias)
         await asyncio.to_thread(repository.upsert, record)
+        should_store_alias = bool(payload.alias) or (
+            target_record is not None and bool(alias)
+        )
+        if should_store_alias and alias:
+            await asyncio.to_thread(repository.set_device_alias, mac, alias)
+        if identity_id:
+            await asyncio.to_thread(repository.set_identity_trust, identity_id, payload.trusted)
         updated = await asyncio.to_thread(_latest_report, request, repository)
-        message = "Dispositivo autorizado" if payload.trusted else "Dispositivo bloqueado"
+        if updated is not None:
+            request.app.state.presence_manager.update_report(updated)
+        if target_record is not None:
+            message = "Dispositivo vinculado y autorizado"
+        else:
+            message = "Dispositivo autorizado" if payload.trusted else "Dispositivo bloqueado"
         return ActionResponse(ok=True, message=message, report=updated)
+
+    @app.get("/api/identities", response_model=list[DeviceIdentityGroup])
+    async def identities(request: Request) -> list[DeviceIdentityGroup]:
+        repository = _repo(request)
+        return await asyncio.to_thread(repository.list_identities)
 
     @app.put("/api/devices/{identifier}/alias", response_model=ActionResponse)
     async def rename_device(
@@ -762,6 +852,68 @@ def create_app(
             message=f"Nombre guardado: {saved}",
             report=updated,
         )
+
+    @app.post("/api/devices/{identifier}/resolve-name", response_model=ActionResponse)
+    async def resolve_device_name(identifier: str, request: Request) -> ActionResponse:
+        repository = _repo(request)
+        report = await asyncio.to_thread(_latest_report, request, repository)
+        device = await asyncio.to_thread(_resolve_device, report, repository, identifier)
+        if report is None or device is None:
+            raise HTTPException(status_code=404, detail="Dispositivo no encontrado.")
+        context = report.network
+        config = ScanConfig(
+            subnet=context.subnet_cidr or None,
+            interface=context.interface_name or None,
+            fast_mode=False,
+            deep_sweep=False,
+            enable_mdns=True,
+            enable_ssdp=True,
+            enable_netbios=True,
+            enable_port_probe=True,
+            use_nmap_if_available=False,
+            db_path=repository.db_path,
+            mdns_listen_sec=2.2,
+            ssdp_listen_sec=1.6,
+            tcp_timeout_sec=0.45,
+        )
+        host = HostCandidate(
+            ip=device.ip,
+            mac=device.mac,
+            is_gateway=device.is_gateway,
+            is_local_host=device.is_local_host,
+            hostname=device.hostname,
+        )
+        try:
+            signals, errors = await probe_device_names(host, context, config)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"No se pudo ejecutar la resolución de nombres: {exc}",
+            ) from exc
+        apply_name_signals(device, signals)
+        apply_manual_alias(device, repository)
+        router_manager: RouterManager = request.app.state.router_manager
+        reconcile_profile_trust(
+            device,
+            repository,
+            config,
+            has_baseline=len(repository.list_all()) > 0,
+        )
+        device.name_diagnostics = build_name_diagnostics(
+            device,
+            router_has_data=bool(router_manager.clients),
+            errors=errors,
+        )
+        recount_report(report)
+        await asyncio.to_thread(repository.update_report_snapshot, report)
+        request.app.state.presence_manager.update_report(report)
+        if device.name_source == "manual" and device.display_name:
+            message = f"Nombre personalizado conservado: {device.display_name}"
+        elif device.display_name and device.name_source:
+            message = f"Nombre resuelto: {device.display_name} ({device.name_source})"
+        else:
+            message = "El dispositivo no expuso un nombre real; revisa el diagnóstico."
+        return ActionResponse(ok=True, message=message, report=report)
 
     @app.post("/api/devices/{identifier}/block", response_model=ActionResponse)
     async def block_device(identifier: str, request: Request) -> ActionResponse:

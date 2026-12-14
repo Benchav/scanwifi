@@ -371,8 +371,10 @@ def watch(
                     )
             else:
                 console.print(
-                    f"[green][{timestamp}] Red limpia "
-                    f"({report.total_devices} dispositivos verificados).[/green]"
+                    f"[green][{timestamp}] Sin alertas criticas "
+                    f"({report.authorized_count} autorizados, "
+                    f"{report.unrecognized_count} no reconocidos, "
+                    f"{report.total_devices} en total).[/green]"
                 )
             time.sleep(interval)
     except KeyboardInterrupt:

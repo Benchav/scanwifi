@@ -21,20 +21,24 @@ Combina un motor Python asíncrono (ARP, ICMP, TCP, mDNS, SSDP/UPnP, WSD, NetBIO
 - Clasificación de SO (`Android`, `iOS`, `Windows`, `Linux`, `macOS`, `Embebido/RTOS`) y tipo de dispositivo.
 - Resolución de nombres exactos desde mDNS/Bonjour, SSDP/UPnP, NetBIOS, LLMNR, SNMP, DNS inverso, hostname local, títulos HTTP, Nmap y lista de clientes del router.
 - **Cero nombres inventados:** si un dispositivo no expone su nombre, se muestra “Nombre no expuesto” con su IP, MAC, fabricante, perfil y evidencia; nunca una etiqueta falsa.
+- **Diagnóstico de nombres por protocolo:** indica qué respondió mDNS, SSDP, WSD, NetBIOS, LLMNR, DNS inverso, SNMP, HTTP o el router, incluyendo respuestas genéricas descartadas como `Android`.
+- **Resolución de nombres bajo demanda:** botón “Resolver nombres ahora” en la ficha para consultar protocolos activamente y guardar la evidencia.
+- **Identidades multi-MAC:** vincula una MAC privada rotada con un equipo conocido; el nombre, la autorización y el bloqueo se comparten entre sus MAC.
+- **Modelo de confianza honesto:** los equipos nuevos o con MAC aleatoria nueva se marcan como `NO RECONOCIDO`; solo los bloqueados explícitamente son `INTRUSO`.
 - **Modo validación por presencia:** apaga el Wi-Fi de un dispositivo desconocido, observa cuál desaparece y asígnale su nombre real.
-- **Integración de router global:** TR-064 genérico, detección Hitron/CHITA, importación de listas DHCP y proveedores opcionales.
+- **Integración de router global:** TR-064 genérico, Hitron/CHITA con endpoints locales `/1/Device/Hosts` y `/1/Device/WiFi/Client`, importación de listas DHCP y proveedores opcionales.
 - **Acciones de seguridad:** bloqueo real en router cuando la API lo permite; guía y generación segura para cambiar la contraseña Wi-Fi.
 - **Precisión opcional:** Nmap y Npcap/Scapy se detectan y se usan si están instalados.
 - **Speedtest oficial:** CLI de Ookla para Windows con descarga autorizada desde la fuente oficial; fallback nativo identificado.
-- Nombre personalizado persistente por MAC para equipos que no publican su nombre, independiente de la autorización.
+- Nombre personalizado persistente por MAC/identidad para equipos que no publican su nombre, independiente de la autorización.
 - Confianza ponderada con evidencia auditable para cada clasificación.
 - Detección de MAC aleatoria/privada, conflictos y dispositivos nuevos.
-- Inventario de confianza SQLite: autorizar, bloquear y crear línea base.
+- Inventario de confianza SQLite: autorizar, vincular identidades, bloquear y crear línea base.
 
 ### Panel web
 
 - **Resumen**: botón de escaneo, progreso en tiempo real, radar, KPIs de red, tarjeta de red, test de velocidad, tráfico en vivo y tabla de dispositivos.
-- **Dispositivos**: búsqueda, filtros, ordenación, ficha técnica, evidencia, puertos, servicios y acciones de confianza.
+- **Dispositivos**: búsqueda, filtros, ordenación, ficha técnica, diagnóstico de nombres, evidencia, puertos, servicios, vinculación de identidades y acciones de confianza.
 - **Wi-Fi**: conexión actual, SSID, BSSID, banda, canal, RSSI, seguridad, velocidad de enlace, redes cercanas y ocupación de canales.
 - **Velocidad**: Speedtest.net con bajada, subida, ping, jitter, proveedor, servidor e historial.
 - **Historial**: escaneos anteriores y evolución de la velocidad.
@@ -92,7 +96,7 @@ Se abre `http://127.0.0.1:8765` en el navegador. Opciones:
 3. Revisa los dispositivos y su evidencia en **Dispositivos**.
 4. Autoriza tus equipos conocidos: uno a uno o con **Crear línea base**.
 5. Pulsa **Test de velocidad** para medir tu conexión.
-6. A partir de ese momento, cualquier MAC nueva se marcará como `INTRUSO`.
+6. A partir de ese momento, cualquier MAC nueva se marcará como `NO RECONOCIDO` para que decidas si es un equipo tuyo, un invitado o un intruso. Solo `Bloquear` lo convierte en `INTRUSO`.
 
 ## Nombres de dispositivos
 
@@ -114,6 +118,28 @@ Los nombres genéricos como `WPS Access Point`, `Unspecified`, `Iniciar sesión`
 
 Si un dispositivo no publica su nombre —frecuente en teléfonos con MAC privada— la ficha mostrará **“Nombre no expuesto”** y toda la evidencia disponible. No se inventa un nombre a partir de la IP, la marca o el tipo.
 
+### Diagnóstico de nombres
+
+La ficha de cada dispositivo muestra una tabla por protocolo con el resultado real de la última consulta:
+
+- **Nombre real:** el protocolo devolvió un nombre utilizable.
+- **Respuesta genérica:** respondió algo como `Android`, `unknown` o un servicio sin nombre; se muestra para que sepas que hubo respuesta, pero se descarta como nombre visible.
+- **Sin respuesta:** el protocolo fue consultado y no devolvió nombre.
+- **No consultado:** ese protocolo no aplica o no se ejecutó en ese escaneo.
+- **Error:** el sondeo falló y se muestra el motivo.
+
+El botón **Resolver nombres ahora** consulta bajo demanda mDNS/Bonjour, SSDP/UPnP, WS-Discovery, NetBIOS, LLMNR, DNS inverso, SNMP y HTTP solo para ese dispositivo, sin inventar datos.
+
+### Identidades multi-MAC
+
+Si un teléfono cambió su MAC privada:
+
+1. Abre la ficha del dispositivo nuevo (`NO RECONOCIDO`).
+2. En **Vincular a un equipo conocido**, elige la identidad autorizada del mismo teléfono.
+3. Pulsa **Vincular y autorizar**.
+
+La nueva MAC comparte nombre, propietario, autorización y bloqueo con las demás MAC de la identidad. Si el teléfono vuelve a rotar su MAC, repite el vínculo con la nueva.
+
 ### Validación por presencia
 
 1. Abre **Dispositivos → Validar por presencia**.
@@ -128,7 +154,7 @@ Así puedes vincular un teléfono que oculta su nombre sin instalar nada en él.
 ### Router y bloqueo real
 
 - **TR-064:** estándar para routers compatibles; obtiene hostname, MAC, IP, interfaz y estado.
-- **Hitron/CHITA3.1:** detección de modelo y firmware por la API local; clientes DHCP cuando el firmware expone el endpoint.
+- **Hitron/CHITA3.1:** detección de modelo y firmware por la API local; lectura real de `/1/Device/Hosts` y `/1/Device/WiFi/Client` tras el login local. Si el firmware no devuelve clientes, el panel lo informa sin inventar datos.
 - **Importación:** pega JSON/CSV con MAC, IP y hostname desde cualquier router sin API.
 - **Bloqueo en router:** solo se habilita si el adaptador tiene una operación validada.
 - **Cambio de contraseña Wi-Fi:** flujo guiado con WPA3/WPA2-AES, WPS desactivado y nueva línea base. El panel no cambia la contraseña silenciosamente.
@@ -168,7 +194,8 @@ La API se sirve en `http://127.0.0.1:8765/api` y la documentación interactiva e
 | Red | `GET /api/network`, `GET /api/wifi`, `GET /api/network/traffic` |
 | Escaneo | `POST /api/scan`, `GET /api/scan/{id}`, `GET /api/scan/{id}/events`, `POST /api/scan/{id}/cancel` |
 | Reportes | `GET /api/scans/latest`, `GET /api/scans`, `GET /api/scans/{id}` |
-| Dispositivos | `GET /api/devices/{ip_o_mac}`, `POST /api/devices/{id}/trust`, `PUT /api/devices/{id}/alias`, `POST /api/devices/{id}/block`, `DELETE /api/devices/{id}` |
+| Dispositivos | `GET /api/devices/{ip_o_mac}`, `POST /api/devices/{id}/trust` (acepta `link_to_mac`), `PUT /api/devices/{id}/alias`, `POST /api/devices/{id}/resolve-name`, `POST /api/devices/{id}/block`, `DELETE /api/devices/{id}` |
+| Identidades | `GET /api/identities` |
 | Validación | `POST /api/validation/start?duration=180`, `GET /api/validation/{id}`, `POST /api/validation/{id}/stop` |
 | Router | `GET /api/router`, `POST /api/router/configure`, `POST /api/router/refresh`, `POST /api/router/import`, `POST /api/router/block` |
 | Inventario | `POST /api/baseline` |

@@ -373,9 +373,13 @@ export default function App() {
         device={selectedDevice}
         busyAction={dashboard.busyAction}
         routerStatus={dashboard.routerStatus}
+        identities={dashboard.identities}
         onClose={() => setSelectedIdentifier(null)}
-        onAuthorize={(identifier, alias) => void dashboard.authorizeDevice(identifier, alias)}
+        onAuthorize={(identifier, alias, linkToMac) =>
+          void dashboard.authorizeDevice(identifier, alias, linkToMac)
+        }
         onSaveAlias={(identifier, alias) => void dashboard.saveDeviceAlias(identifier, alias)}
+        onResolveName={(identifier) => void dashboard.resolveDeviceName(identifier)}
         onBlock={(identifier) => void dashboard.blockDevice(identifier)}
         onBlockRouter={(identifier, mac) => void dashboard.blockRouter(identifier, mac)}
         onRemove={(identifier) => {

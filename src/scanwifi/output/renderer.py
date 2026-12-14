@@ -20,6 +20,7 @@ from scanwifi.domain.models import (
 STATUS_STYLE = {
     TrustStatus.INTRUDER: "bold red",
     TrustStatus.SUSPICIOUS: "bold yellow",
+    TrustStatus.UNRECOGNIZED: "magenta",
     TrustStatus.UNVERIFIED: "yellow",
     TrustStatus.AUTHORIZED: "green",
     TrustStatus.GATEWAY: "cyan",
@@ -52,6 +53,7 @@ def render_scan_report(
         f"Total: [bold]{report.total_devices}[/bold] | "
         f"Autorizados: [green]{report.authorized_count}[/green] | "
         f"Sin validar: [yellow]{unverified_count}[/yellow] | "
+        f"No reconocidos: [magenta]{report.unrecognized_count}[/magenta] | "
         f"Sospechosos: [yellow]{report.suspicious_count}[/yellow] | "
         f"Intrusos: [bold red]{report.intruder_count}[/bold red]\n"
         f"[dim]SO:[/dim] {os_summary}\n"
@@ -126,12 +128,13 @@ def render_scan_report(
         console.print(
             "[yellow]Criterio:[/yellow] Aun no hay inventario base. "
             "Ejecuta `.\\scanwifi.ps1 baseline` para aprobar tus dispositivos reales; "
-            "luego todo equipo nuevo se marcara como INTRUSO."
+            "luego todo equipo nuevo se marcara como NO RECONOCIDO."
         )
     else:
         console.print(
-            "[dim]Criterio: AUTORIZADO = MAC validada | SOSPECHOSO = cambio de perfil o LAA con "
-            "huella conocida | INTRUSO = MAC fuera del inventario.[/dim]"
+            "[dim]Criterio: AUTORIZADO = MAC validada | NO RECONOCIDO = MAC nueva o aleatoria "
+            "sin identidad autorizada | SOSPECHOSO = cambio de perfil o huella L7 conocida | "
+            "INTRUSO = bloqueado explicitamente.[/dim]"
         )
     if has_unresolved_non_laa_brand and not Path("data/oui_cache.json").exists():
         console.print(

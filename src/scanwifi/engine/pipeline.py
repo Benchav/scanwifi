@@ -34,14 +34,16 @@ from scanwifi.domain.models import (
     TrustStatus,
 )
 from scanwifi.engine.classifier import DeviceClassifier
+from scanwifi.engine.name_diagnostics import build_name_diagnostics
 from scanwifi.engine.naming import add_manual_candidate, is_probable_generated_label
 
 STATUS_ORDER = {
     TrustStatus.INTRUDER: 0,
     TrustStatus.SUSPICIOUS: 1,
-    TrustStatus.UNVERIFIED: 2,
-    TrustStatus.AUTHORIZED: 3,
-    TrustStatus.GATEWAY: 4,
+    TrustStatus.UNRECOGNIZED: 2,
+    TrustStatus.UNVERIFIED: 3,
+    TrustStatus.AUTHORIZED: 4,
+    TrustStatus.GATEWAY: 5,
 }
 
 ProgressCallback = Callable[[int, str], None]
@@ -97,6 +99,9 @@ def reconcile_profile_trust(
             ):
                 profile.alias = record.alias
             profile.owner = record.owner
+            profile.identity_id = record.identity_id
+            identity_macs = repository.get_identity_macs(profile.mac)
+            profile.linked_macs = identity_macs if identity_macs else [profile.mac]
             if not record.trusted:
                 profile.trust_status = TrustStatus.INTRUDER
                 profile.trust_note = "Marcado explicitamente como no autorizado"
@@ -138,9 +143,14 @@ def reconcile_profile_trust(
         if fp_record is not None:
             profile.alias = fp_record.alias
             profile.owner = fp_record.owner
+            profile.identity_id = fp_record.identity_id
+            identity_macs = repository.get_identity_macs(fp_record.mac)
+            if identity_macs:
+                profile.linked_macs = identity_macs
             profile.trust_status = TrustStatus.SUSPICIOUS
             profile.trust_note = (
-                f"MAC aleatoria rotada; coincide con huella L7 de '{fp_record.alias}'"
+                "MAC aleatoria rotada; coincide con huella L7 de "
+                f"'{fp_record.alias or fp_record.mac}'"
             )
             return profile
 
@@ -154,13 +164,20 @@ def reconcile_profile_trust(
         profile.trust_note = "Sin inventario base; autoriza dispositivos para crear la linea base"
         return profile
 
-    profile.trust_status = TrustStatus.INTRUDER
+    profile.trust_status = TrustStatus.UNRECOGNIZED
     if profile.mac_randomized:
-        profile.trust_note = "MAC aleatoria no registrada en inventario"
+        profile.trust_note = (
+            "MAC aleatoria nueva que no coincide con una identidad autorizada. "
+            "Puede ser un equipo conocido que rotó su MAC privada; revísalo o vincúlalo."
+        )
     elif not profile.mac:
-        profile.trust_note = "Host sin MAC resuelta en tabla ARP"
+        profile.trust_note = (
+            "Host sin MAC resuelta en la tabla ARP; no se pudo verificar su identidad."
+        )
     else:
-        profile.trust_note = "MAC desconocida fuera de la lista autorizada"
+        profile.trust_note = (
+            "MAC desconocida fuera de la lista autorizada; no se pudo verificar su identidad."
+        )
     return profile
 
 
@@ -200,6 +217,9 @@ def recount_report(report: ScanReport) -> ScanReport:
     )
     report.suspicious_count = sum(
         1 for d in report.devices if d.trust_status == TrustStatus.SUSPICIOUS
+    )
+    report.unrecognized_count = sum(
+        1 for d in report.devices if d.trust_status == TrustStatus.UNRECOGNIZED
     )
     return report
 
@@ -316,12 +336,30 @@ class ScanOrchestrator:
             notify(82, "Clasificando dispositivos y correlacionando evidencia")
 
         final_hosts = sorted(hosts_by_ip.values(), key=lambda h: ipaddress.IPv4Address(h.ip))
+        skipped_protocols: set[str] = set()
+        if not config.enable_mdns:
+            skipped_protocols.add("mdns")
+        if not config.enable_ssdp:
+            skipped_protocols.update({"ssdp", "wsd"})
+        if not config.enable_netbios:
+            skipped_protocols.update({"netbios", "llmnr", "rdns"})
+        if config.fast_mode:
+            skipped_protocols.add("snmp")
+        if not config.enable_port_probe:
+            skipped_protocols.add("http")
+        if not (config.use_nmap_if_available and config.deep_sweep):
+            skipped_protocols.add("nmap")
         profiles: list[DeviceProfile] = []
         for host in final_hosts:
             profile = self.classifier.classify(host, signals_by_ip.get(host.ip, []))
             apply_manual_alias(profile, self.repository)
             _enrich_observation_history(profile, self.repository)
             profile = self._reconcile_trust(profile, config, has_baseline=has_baseline)
+            profile.name_diagnostics = build_name_diagnostics(
+                profile,
+                router_has_data=False,
+                skipped=skipped_protocols,
+            )
             profiles.append(profile)
 
         sorted_profiles = sort_devices(profiles, sort_by)
@@ -343,6 +381,9 @@ class ScanOrchestrator:
             ),
             suspicious_count=sum(
                 1 for d in sorted_profiles if d.trust_status == TrustStatus.SUSPICIOUS
+            ),
+            unrecognized_count=sum(
+                1 for d in sorted_profiles if d.trust_status == TrustStatus.UNRECOGNIZED
             ),
             devices=sorted_profiles,
         )

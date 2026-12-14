@@ -45,6 +45,7 @@ class TrustStatus(StrEnum):
     AUTHORIZED = "AUTORIZADO"
     INTRUDER = "INTRUSO"
     SUSPICIOUS = "SOSPECHOSO"
+    UNRECOGNIZED = "NO RECONOCIDO"
     UNVERIFIED = "SIN VALIDAR"
     GATEWAY = "GATEWAY"
 
@@ -129,6 +130,39 @@ class NameCandidate(BaseModel):
     weight: int = 0
 
 
+class NameProbeStatus(StrEnum):
+    """Outcome of querying one protocol for a device name."""
+
+    FOUND = "found"
+    GENERIC = "generic"
+    EMPTY = "empty"
+    SKIPPED = "skipped"
+    ERROR = "error"
+
+
+class NameDiagnostic(BaseModel):
+    """Auditable result of a name-resolution attempt for one protocol."""
+
+    protocol: str
+    status: NameProbeStatus = NameProbeStatus.EMPTY
+    value: str | None = None
+    detail: str = ""
+
+
+class DeviceIdentityGroup(BaseModel):
+    """A stable identity that may own multiple MAC addresses over time."""
+
+    identity_id: str | None = None
+    label: str = ""
+    owner: str | None = None
+    trusted: bool = True
+    macs: list[str] = Field(default_factory=list)
+    primary_mac: str
+    last_ip: str | None = None
+    expected_category: DeviceCategory | None = None
+    expected_os: OSFamily | None = None
+
+
 class DeviceProfile(BaseModel):
     """Classified device entry combining network identity, fingerprint, and trust status."""
 
@@ -157,6 +191,9 @@ class DeviceProfile(BaseModel):
     evidence: list[EvidenceItem] = Field(default_factory=list)
     raw_signals: list[Signal] = Field(default_factory=list)
     name_candidates: list[NameCandidate] = Field(default_factory=list)
+    name_diagnostics: list[NameDiagnostic] = Field(default_factory=list)
+    identity_id: str | None = None
+    linked_macs: list[str] = Field(default_factory=list)
     first_seen: datetime | None = None
     last_seen: datetime | None = None
     is_new: bool = False
@@ -183,6 +220,7 @@ class TrustRecord(BaseModel):
     expected_os: OSFamily | None = None
     trusted: bool = True
     fingerprint_id: str | None = None
+    identity_id: str | None = None
     last_ip: str | None = None
     notes: str | None = None
     first_seen: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -201,6 +239,7 @@ class ScanReport(BaseModel):
     authorized_count: int
     intruder_count: int
     suspicious_count: int
+    unrecognized_count: int = 0
     devices: list[DeviceProfile]
 
 
@@ -216,6 +255,7 @@ class ScanRunSummary(BaseModel):
     authorized_count: int = 0
     intruder_count: int = 0
     suspicious_count: int = 0
+    unrecognized_count: int = 0
 
 
 class SpeedTestResult(BaseModel):

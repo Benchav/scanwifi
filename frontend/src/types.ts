@@ -2,13 +2,41 @@ export type TrustStatus =
   | "AUTORIZADO"
   | "INTRUSO"
   | "SOSPECHOSO"
+  | "NO RECONOCIDO"
   | "SIN VALIDAR"
   | "GATEWAY";
 
 export type ConfidenceLevel = "Alta" | "Media" | "Baja";
 export type JobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 export type ViewKey = "resumen" | "dispositivos" | "wifi" | "velocidad" | "historial" | "ajustes";
-export type DeviceFilter = "todos" | "autorizados" | "pendientes" | "sospechosos" | "intrusos";
+export type DeviceFilter =
+  | "todos"
+  | "autorizados"
+  | "pendientes"
+  | "noreconocidos"
+  | "sospechosos"
+  | "intrusos";
+
+export type NameProbeStatus = "found" | "generic" | "empty" | "skipped" | "error";
+
+export interface NameDiagnostic {
+  protocol: string;
+  status: NameProbeStatus;
+  value: string | null;
+  detail: string;
+}
+
+export interface IdentitySummary {
+  identity_id: string | null;
+  label: string;
+  owner: string | null;
+  trusted: boolean;
+  macs: string[];
+  primary_mac: string;
+  last_ip: string | null;
+  expected_category: string | null;
+  expected_os: string | null;
+}
 
 export interface EvidenceItem {
   source: string;
@@ -56,6 +84,9 @@ export interface DeviceProfile {
   evidence: EvidenceItem[];
   raw_signals: NetworkSignal[];
   name_candidates: NameCandidate[];
+  name_diagnostics: NameDiagnostic[];
+  identity_id: string | null;
+  linked_macs: string[];
   first_seen: string | null;
   last_seen: string | null;
   is_new: boolean;
@@ -90,6 +121,7 @@ export interface ScanReport {
   authorized_count: number;
   intruder_count: number;
   suspicious_count: number;
+  unrecognized_count: number;
   devices: DeviceProfile[];
 }
 
@@ -103,6 +135,7 @@ export interface ScanRunSummary {
   authorized_count: number;
   intruder_count: number;
   suspicious_count: number;
+  unrecognized_count: number;
 }
 
 export interface WifiNetwork {

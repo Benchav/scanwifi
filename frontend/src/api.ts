@@ -1,5 +1,6 @@
 import type {
   ActionResponse,
+  IdentitySummary,
   JobEvent,
   JobView,
   NetworkOverview,
@@ -64,16 +65,30 @@ export const api = {
   scanJob: (jobId: string) => request<JobView>(`/scan/${encodeURIComponent(jobId)}`),
   cancelScan: (jobId: string) =>
     request<JobView>(`/scan/${encodeURIComponent(jobId)}/cancel`, { method: "POST" }),
-  trustDevice: (identifier: string, alias?: string, trusted = true) =>
+  trustDevice: (
+    identifier: string,
+    alias?: string,
+    trusted = true,
+    linkToMac?: string,
+  ) =>
     request<ActionResponse>(`/devices/${encodeURIComponent(identifier)}/trust`, {
       method: "POST",
-      body: JSON.stringify({ alias: alias || null, trusted }),
+      body: JSON.stringify({
+        alias: alias || null,
+        trusted,
+        link_to_mac: linkToMac || null,
+      }),
     }),
   saveDeviceAlias: (identifier: string, alias: string) =>
     request<ActionResponse>(`/devices/${encodeURIComponent(identifier)}/alias`, {
       method: "PUT",
       body: JSON.stringify({ alias }),
     }),
+  resolveDeviceName: (identifier: string) =>
+    request<ActionResponse>(`/devices/${encodeURIComponent(identifier)}/resolve-name`, {
+      method: "POST",
+    }),
+  identities: () => request<IdentitySummary[]>("/identities"),
   blockDevice: (identifier: string) =>
     request<ActionResponse>(`/devices/${encodeURIComponent(identifier)}/block`, {
       method: "POST",

@@ -14,6 +14,8 @@ from scanwifi.domain.models import (
     NetworkContext,
     OSFamily,
     ScanReport,
+    Signal,
+    SignalType,
     SpeedTestResult,
     TrustRecord,
     TrustStatus,
@@ -213,7 +215,21 @@ def test_repository_migrates_legacy_schema(tmp_path: Path) -> None:
 
     with repository._connect() as check:  # noqa: SLF001 - schema assertion for migration test
         columns = {row["name"] for row in check.execute("PRAGMA table_info(scan_runs)")}
-    assert {"authorized_count", "suspicious_count", "network_json", "report_json"} <= columns
+        known_columns = {
+            row["name"] for row in check.execute("PRAGMA table_info(known_devices)")
+        }
+        identity_table = check.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'device_identities'"
+        ).fetchone()
+    assert {
+        "authorized_count",
+        "suspicious_count",
+        "unrecognized_count",
+        "network_json",
+        "report_json",
+    } <= columns
+    assert "identity_id" in known_columns
+    assert identity_table is not None
 
 
 def test_legacy_report_is_rebuilt_from_observations(tmp_path: Path) -> None:
@@ -271,6 +287,153 @@ def test_router_clients_merge_without_inventing_names(tmp_path: Path, monkeypatc
         assert devices["192.168.1.77"]["router_rssi"] == -58
         assert devices["192.168.1.78"]["display_name"] is None
         assert "Dispositivo" not in (devices["192.168.1.78"]["display_name"] or "")
+
+
+def test_unrecognized_phone_can_be_linked_to_existing_identity(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr("scanwifi.web.app.get_wifi_status", _fake_wifi)
+    db_path = tmp_path / "identity-api.db"
+    repository = SqliteTrustRepository(db_path)
+    repository.initialize()
+    report = _build_report()
+    report.devices.append(
+        DeviceProfile(
+            ip="192.168.1.77",
+            mac="36:F3:B3:B3:B9:D9",
+            mac_randomized=True,
+            category=DeviceCategory.PHONE,
+            os_family=OSFamily.IOS,
+            trust_status=TrustStatus.UNVERIFIED,
+        )
+    )
+    repository.record_scan(report)
+    repository.upsert(
+        TrustRecord(
+            mac="A4:83:E7:44:55:66",
+            alias="iPhone de Joshua",
+            expected_category=DeviceCategory.PHONE,
+            expected_os=OSFamily.IOS,
+            trusted=True,
+        )
+    )
+    repository.set_device_alias("A4:83:E7:44:55:66", "iPhone de Joshua")
+
+    app = create_app(db_path=db_path, static_dir=tmp_path / "no-static")
+    with TestClient(app) as client:
+        latest = client.get("/api/scans/latest")
+        assert latest.status_code == 200
+        initial = latest.json()
+        new_phone = next(
+            item for item in initial["devices"] if item["ip"] == "192.168.1.77"
+        )
+        assert new_phone["trust_status"] == "NO RECONOCIDO"
+        assert initial["unrecognized_count"] == 1
+        assert initial["intruder_count"] == 0
+        assert any(
+            item["protocol"] == "mdns" and item["status"] == "empty"
+            for item in new_phone["name_diagnostics"]
+        )
+
+        identities = client.get("/api/identities")
+        assert identities.status_code == 200
+        assert any(
+            "A4:83:E7:44:55:66" in identity["macs"] for identity in identities.json()
+        )
+
+        linked = client.post(
+            "/api/devices/36:F3:B3:B3:B9:D9/trust",
+            json={"trusted": True, "link_to_mac": "A4:83:E7:44:55:66"},
+        )
+        assert linked.status_code == 200
+        assert linked.json()["message"] == "Dispositivo vinculado y autorizado"
+        linked_report = linked.json()["report"]
+        linked_phone = next(
+            item for item in linked_report["devices"] if item["ip"] == "192.168.1.77"
+        )
+        assert linked_phone["trust_status"] == "AUTORIZADO"
+        assert linked_phone["alias"] == "iPhone de Joshua"
+        assert linked_phone["display_name"] == "iPhone de Joshua"
+        assert linked_phone["name_source"] == "manual"
+        assert linked_phone["identity_id"]
+        assert set(linked_phone["linked_macs"]) == {
+            "36:F3:B3:B3:B9:D9",
+            "A4:83:E7:44:55:66",
+        }
+
+        renamed = client.put(
+            "/api/devices/A4:83:E7:44:55:66/alias",
+            json={"alias": "iPhone Personal"},
+        )
+        assert renamed.status_code == 200
+        renamed_phone = next(
+            item
+            for item in renamed.json()["report"]["devices"]
+            if item["ip"] == "192.168.1.77"
+        )
+        assert renamed_phone["display_name"] == "iPhone Personal"
+        assert repository.get_device_alias("36:F3:B3:B3:B9:D9") == "iPhone Personal"
+
+        blocked = client.post("/api/devices/36:F3:B3:B3:B9:D9/block")
+        assert blocked.status_code == 200
+        blocked_devices = {
+            item["mac"]: item for item in blocked.json()["report"]["devices"]
+        }
+        assert blocked_devices["36:F3:B3:B3:B9:D9"]["trust_status"] == "INTRUSO"
+        assert blocked_devices["A4:83:E7:44:55:66"]["trust_status"] == "INTRUSO"
+
+
+def test_resolve_name_endpoint_persists_evidence_and_diagnostics(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr("scanwifi.web.app.get_wifi_status", _fake_wifi)
+    db_path = tmp_path / "resolve-name.db"
+    repository = SqliteTrustRepository(db_path)
+    repository.initialize()
+    repository.record_scan(_build_report())
+
+    async def fake_probe(host, context, config):
+        del context, config
+        return (
+            [
+                Signal(
+                    ip=host.ip,
+                    source=SignalType.MDNS,
+                    key="friendly_name",
+                    value="Telefono de Ana",
+                )
+            ],
+            {"snmp": "timeout simulado"},
+        )
+
+    monkeypatch.setattr("scanwifi.web.app.probe_device_names", fake_probe)
+    app = create_app(db_path=db_path, static_dir=tmp_path / "no-static")
+    with TestClient(app) as client:
+        resolved = client.post("/api/devices/A4:83:E7:44:55:66/resolve-name")
+        assert resolved.status_code == 200
+        payload = resolved.json()
+        assert "Telefono de Ana" in payload["message"]
+        device = next(
+            item for item in payload["report"]["devices"] if item["ip"] == "192.168.1.25"
+        )
+        assert device["display_name"] == "Telefono de Ana"
+        assert device["name_source"] == "mdns"
+        assert device["name_confidence"] == "Alta"
+        diagnostics = {item["protocol"]: item for item in device["name_diagnostics"]}
+        assert diagnostics["mdns"]["status"] == "found"
+        assert diagnostics["mdns"]["value"] == "Telefono de Ana"
+        assert diagnostics["snmp"]["status"] == "error"
+        assert "timeout simulado" in diagnostics["snmp"]["detail"]
+
+        latest = client.get("/api/scans/latest")
+        assert latest.status_code == 200
+        persisted = next(
+            item for item in latest.json()["devices"] if item["ip"] == "192.168.1.25"
+        )
+        assert persisted["display_name"] == "Telefono de Ana"
+        assert persisted["name_source"] == "mdns"
 
 
 async def test_presence_session_detects_disappearance() -> None:

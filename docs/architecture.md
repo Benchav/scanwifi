@@ -77,5 +77,7 @@ El colector solo debe emitir objetos `Signal(ip=..., source=..., key=..., value=
 - `WifiInfoService` consulta `netsh wlan` en Windows y `nmcli` en Linux, con cache TTL de 8 segundos.
 - `TrafficMonitor` calcula la tasa instantanea de la interfaz con `psutil.net_io_counters`.
 - `PresenceManager` ejecuta una sesion temporal de validacion fisica: sondea ICMP/TCP cada 2 segundos y registra apariciones/desapariciones. No usa el cache ARP para evitar falsos positivos.
-- `RouterManager` detecta capacidades del gateway. `Tr064Provider` usa el servicio Hosts; `HitronProvider` detecta CHITA/Hitron por la API local y solo muestra datos reales. La UI permite importar una tabla DHCP cuando el router no expone API.
+- `RouterManager` detecta capacidades del gateway. `Tr064Provider` usa el servicio Hosts; `HitronProvider` detecta CHITA/Hitron por la API local y consulta `/1/Device/Hosts` y `/1/Device/WiFi/Client` tras el login local, mostrando solo datos reales. La UI permite importar una tabla DHCP cuando el router no expone API.
+- `SqliteTrustRepository` agrupa MAC rotadas en `device_identities` (`known_devices.identity_id`), propaga alias/bloqueo entre ellas y guarda los conteos `unrecognized_count` compatibles con bases anteriores.
+- `engine/name_diagnostics.py` construye el diagnostico por protocolo y fusiona nombres resueltos bajo demanda sin sobrescribir un alias manual.
 - `SpeedTestService` prefiere el CLI oficial de Ookla si esta instalado y valida su version. El binario se descarga desde la fuente oficial solo con consentimiento de licencia; el fallback nativo queda etiquetado como tal.

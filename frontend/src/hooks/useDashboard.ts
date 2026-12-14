@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, subscribeToJob } from "../api";
 import type {
+  IdentitySummary,
   JobEvent,
   JobView,
   NetworkOverview,
@@ -33,6 +34,7 @@ export function useDashboard() {
     history: [],
   });
   const [routerStatus, setRouterStatus] = useState<RouterStatus | null>(null);
+  const [identities, setIdentities] = useState<IdentitySummary[]>([]);
   const [traffic, setTraffic] = useState<TrafficSample | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -111,6 +113,12 @@ export function useDashboard() {
     return value;
   }, []);
 
+  const refreshIdentities = useCallback(async () => {
+    const value = await api.identities();
+    setIdentities(value);
+    return value;
+  }, []);
+
   const refreshAll = useCallback(
     async (showSpinner = false) => {
       if (showSpinner) setRefreshing(true);
@@ -120,6 +128,7 @@ export function useDashboard() {
           refreshReport(),
           refreshScans(),
           refreshSpeedHistory(),
+          refreshIdentities(),
         ]);
         const rejected = results.find((item) => item.status === "rejected");
         if (rejected && rejected.status === "rejected") {
@@ -130,7 +139,14 @@ export function useDashboard() {
         setRefreshing(false);
       }
     },
-    [pushToast, refreshNetwork, refreshReport, refreshScans, refreshSpeedHistory],
+    [
+      pushToast,
+      refreshIdentities,
+      refreshNetwork,
+      refreshReport,
+      refreshScans,
+      refreshSpeedHistory,
+    ],
   );
 
   useEffect(() => {
@@ -407,25 +423,33 @@ export function useDashboard() {
         const response = await actionFn();
         if (response.report) setReport(response.report);
         pushToast("success", response.message);
-        await refreshScans();
+        await Promise.allSettled([refreshScans(), refreshIdentities()]);
       } catch (error) {
         pushToast("error", "La operación falló", getErrorMessage(error));
       } finally {
         setBusyAction(null);
       }
     },
-    [pushToast, refreshScans],
+    [pushToast, refreshIdentities, refreshScans],
   );
 
   const authorizeDevice = useCallback(
-    (identifier: string, alias?: string) =>
-      applyReportAction(`trust:${identifier}`, () => api.trustDevice(identifier, alias, true)),
+    (identifier: string, alias?: string, linkToMac?: string) =>
+      applyReportAction(`trust:${identifier}`, () =>
+        api.trustDevice(identifier, alias, true, linkToMac),
+      ),
     [applyReportAction],
   );
 
   const saveDeviceAlias = useCallback(
     (identifier: string, alias: string) =>
       applyReportAction(`name:${identifier}`, () => api.saveDeviceAlias(identifier, alias)),
+    [applyReportAction],
+  );
+
+  const resolveDeviceName = useCallback(
+    (identifier: string) =>
+      applyReportAction(`resolve:${identifier}`, () => api.resolveDeviceName(identifier)),
     [applyReportAction],
   );
 
@@ -587,6 +611,7 @@ export function useDashboard() {
     scans,
     speedHistory,
     routerStatus,
+    identities,
     traffic,
     loading,
     refreshing,
@@ -603,6 +628,7 @@ export function useDashboard() {
     cancelSpeedTest,
     authorizeDevice,
     saveDeviceAlias,
+    resolveDeviceName,
     blockDevice,
     removeDevice,
     createBaseline,

@@ -98,6 +98,10 @@ a {
   color: var(--green) !important;
 }
 
+.is-violet {
+  color: var(--violet);
+}
+
 .is-red {
   color: var(--red) !important;
 }
@@ -652,9 +656,29 @@ a {
   outline: none;
 }
 
-.field input:focus {
+.field input:focus,
+.field select:focus {
   border-color: rgba(45, 226, 166, 0.45);
   box-shadow: 0 0 0 3px rgba(45, 226, 166, 0.08);
+}
+
+.field select {
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: rgba(4, 12, 19, 0.6);
+  color: var(--text);
+  outline: none;
+}
+
+.field select option {
+  background: #0d1b28;
+}
+
+.field > span svg {
+  margin-right: 4px;
+  vertical-align: -2px;
 }
 
 /* ---------- Panels / basic elements ---------- */
@@ -749,6 +773,12 @@ a {
   background: var(--amber-soft);
   border-color: rgba(255, 193, 94, 0.24);
   color: var(--amber);
+}
+
+.badge--unrecognized {
+  background: var(--violet-soft);
+  border-color: rgba(141, 131, 255, 0.26);
+  color: var(--violet);
 }
 
 .badge--gateway {
@@ -2596,6 +2626,83 @@ a {
   color: var(--cyan);
 }
 
+.drawer__section-title .btn {
+  margin-left: auto;
+}
+
+.btn--small {
+  padding: 5px 9px;
+  border-radius: 8px;
+  font-size: 0.63rem;
+}
+
+.diagnostic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.diagnostic-row {
+  display: grid;
+  grid-template-columns: 112px 110px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  padding: 8px 9px;
+  border-radius: 8px;
+  background: rgba(4, 12, 19, 0.28);
+  border: 1px solid rgba(123, 177, 208, 0.06);
+}
+
+.diagnostic-row__protocol {
+  color: var(--cyan);
+  font-size: 0.61rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.diagnostic-row__status {
+  font-size: 0.6rem;
+  font-weight: 700;
+}
+
+.diagnostic-row p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.65rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.diagnostic-row--found .diagnostic-row__status {
+  color: var(--green);
+}
+
+.diagnostic-row--generic .diagnostic-row__status {
+  color: var(--amber);
+}
+
+.diagnostic-row--empty .diagnostic-row__status,
+.diagnostic-row--skipped .diagnostic-row__status {
+  color: var(--muted-2);
+}
+
+.diagnostic-row--error .diagnostic-row__status {
+  color: var(--red);
+}
+
+.identity-links {
+  grid-column: span 2;
+}
+
+.identity-links .chip-grid {
+  margin-top: 6px;
+}
+
+.chip--current {
+  border-color: rgba(45, 226, 166, 0.28);
+  color: var(--green);
+}
+
 .confidence-row {
   display: flex;
   align-items: center;
@@ -2778,6 +2885,14 @@ a {
 
 .mini-stat--amber svg {
   color: var(--amber);
+}
+
+.mini-stat--violet {
+  border-color: rgba(141, 131, 255, 0.18);
+}
+
+.mini-stat--violet svg {
+  color: var(--violet);
 }
 
 .mini-stat--orange {

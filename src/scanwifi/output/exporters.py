@@ -87,6 +87,7 @@ class MarkdownExporter:
             f"- **Gateway:** `{report.network.gateway_ip or 'N/D'}`",
             f"- **Duracion:** `{report.duration_seconds:.2f}s`",
             f"- **Total:** {report.total_devices} | **Autorizados:** {report.authorized_count} | "
+            f"**No reconocidos:** {report.unrecognized_count} | "
             f"**Sospechosos:** {report.suspicious_count} | **Intrusos:** {report.intruder_count}",
             "",
             (

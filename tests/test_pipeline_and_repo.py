@@ -114,12 +114,14 @@ def test_repository_crud_and_reconciliation(tmp_path: Path, monkeypatch) -> None
 
     report = asyncio.run(orchestrator.run_scan(config, sort_by=SortField.STATUS))
     assert report.total_devices == 4
-    assert report.intruder_count == 1
+    assert report.intruder_count == 0
+    assert report.unrecognized_count == 1
     assert report.authorized_count == 2  # local host + iPhone de Joshua
 
-    # Intruder must be sorted first under SortField.STATUS
+    # Unrecognized devices are listed first under SortField.STATUS, but are not called intruders.
     assert report.devices[0].ip == "192.168.1.99"
-    assert report.devices[0].trust_status == TrustStatus.INTRUDER
+    assert report.devices[0].trust_status == TrustStatus.UNRECOGNIZED
+    assert report.devices[0].name_diagnostics
 
     # Verify observation lookup by IP and MAC
     last_dev = repo.get_last_device("192.168.1.25")
@@ -133,11 +135,79 @@ def test_repository_crud_and_reconciliation(tmp_path: Path, monkeypatch) -> None
     csv_path = CsvExporter().export(report, tmp_path / "out.csv")
     md_path = MarkdownExporter().export(report, tmp_path / "out.md")
     assert json_path.exists() and "192.168.1.99" in json_path.read_text(encoding="utf-8")
-    assert csv_path.exists() and "INTRUSO" in csv_path.read_text(encoding="utf-8")
-    assert md_path.exists() and "| INTRUSO |" in md_path.read_text(encoding="utf-8")
+    assert csv_path.exists() and "NO RECONOCIDO" in csv_path.read_text(encoding="utf-8")
+    assert md_path.exists() and "| NO RECONOCIDO |" in md_path.read_text(encoding="utf-8")
 
     assert repo.remove("A4:83:E7:44:55:66") is True
     assert repo.remove("A4:83:E7:44:55:66") is False
+
+
+def test_explicit_block_is_the_only_automatic_intruder_state(tmp_path: Path) -> None:
+    repository = SqliteTrustRepository(tmp_path / "blocked.db")
+    repository.initialize()
+    repository.upsert(
+        TrustRecord(
+            mac="DE:AD:BE:EF:00:01",
+            alias="Equipo bloqueado",
+            trusted=False,
+        )
+    )
+    profile = DeviceProfile(ip="192.168.1.99", mac="DE:AD:BE:EF:00:01")
+    from scanwifi.engine.pipeline import reconcile_profile_trust
+
+    reconcile_profile_trust(
+        profile,
+        repository,
+        ScanConfig(db_path=tmp_path / "blocked.db"),
+        has_baseline=True,
+    )
+    assert profile.trust_status == TrustStatus.INTRUDER
+    assert "explicitamente" in (profile.trust_note or "").lower()
+
+
+def test_identity_links_multiple_macs_and_propagates_alias(tmp_path: Path) -> None:
+    repository = SqliteTrustRepository(tmp_path / "identities.db")
+    repository.initialize()
+    repository.upsert(
+        TrustRecord(
+            mac="AA:BB:CC:DD:EE:01",
+            alias="iPhone de Joshua",
+            owner="Joshua",
+            expected_category=DeviceCategory.PHONE,
+            expected_os=OSFamily.MOBILE,
+            trusted=True,
+        )
+    )
+    repository.set_device_alias("AA:BB:CC:DD:EE:01", "iPhone de Joshua")
+    identity_id = repository.ensure_identity("AA:BB:CC:DD:EE:01", label="iPhone de Joshua")
+    repository.upsert(
+        TrustRecord(
+            mac="AA:BB:CC:DD:EE:02",
+            alias="iPhone de Joshua",
+            owner="Joshua",
+            expected_category=DeviceCategory.PHONE,
+            expected_os=OSFamily.MOBILE,
+            trusted=True,
+            identity_id=identity_id,
+        )
+    )
+    assert repository.get_identity_macs("AA:BB:CC:DD:EE:02") == [
+        "AA:BB:CC:DD:EE:01",
+        "AA:BB:CC:DD:EE:02",
+    ]
+    groups = repository.list_identities()
+    assert len(groups) == 1
+    assert groups[0].identity_id == identity_id
+    assert groups[0].macs == ["AA:BB:CC:DD:EE:01", "AA:BB:CC:DD:EE:02"]
+
+    repository.set_device_alias("AA:BB:CC:DD:EE:02", "iPhone Personal")
+    assert repository.get_device_alias("AA:BB:CC:DD:EE:01") == "iPhone Personal"
+    assert repository.get_device_alias("AA:BB:CC:DD:EE:02") == "iPhone Personal"
+    assert repository.get_by_mac("AA:BB:CC:DD:EE:01").alias == "iPhone Personal"
+
+    repository.set_identity_trust(identity_id, False)
+    assert repository.get_by_mac("AA:BB:CC:DD:EE:01").trusted is False
+    assert repository.get_by_mac("AA:BB:CC:DD:EE:02").trusted is False
 
 
 def test_sort_devices_by_os_and_type() -> None:

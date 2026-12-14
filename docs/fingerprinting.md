@@ -55,6 +55,8 @@ Evalua puertos de alta senal con tiempos de espera cortos (`0.45s`):
 
 Si no existe evidencia, `display_name` queda vacio y la UI muestra **Nombre no expuesto**. No se genera `Dispositivo <IP>` ni `Router principal`.
 
+Cada perfil incluye `name_diagnostics`: el resultado por protocolo (`found`, `generic`, `empty`, `skipped`, `error`). Una respuesta generica como `Android` se conserva como evidencia (`generic`) pero no se usa como nombre visible. El endpoint `POST /api/devices/{id}/resolve-name` ejecuta sondeos activos y actualiza `raw_signals`, `name_candidates`, `name_diagnostics` y el nombre visible si aparece evidencia real; nunca reemplaza un alias manual.
+
 Los nombres que el usuario escribe en la ficha se guardan en `device_names` (independiente de `known_devices`) y tienen prioridad absoluta. Esto permite identificar con un nombre exacto a telefonos u otros equipos que no publican ningun nombre en la red.
 
 ### Validacion fisica

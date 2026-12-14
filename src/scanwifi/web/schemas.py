@@ -113,11 +113,12 @@ class JobEvent(BaseModel):
 
 
 class TrustRequest(BaseModel):
-    """Manual trust action for one device."""
+    """Manual trust action for one device, optionally linking a rotated MAC."""
 
     alias: str | None = None
     owner: str | None = None
     trusted: bool = True
+    link_to_mac: str | None = None
 
 
 class NameRequest(BaseModel):

@@ -32,7 +32,15 @@ export function DevicesView({
       icon: UserCheck,
       tone: "green",
     },
-    { label: "Sin validar", value: unverified, icon: ShieldQuestion, tone: "amber" },
+    {
+      label: "No reconocidos",
+      value: report?.unrecognized_count ?? 0,
+      icon: ShieldQuestion,
+      tone: "violet",
+    },
+    ...(unverified > 0
+      ? [{ label: "Sin validar", value: unverified, icon: ShieldQuestion, tone: "amber" }]
+      : []),
     { label: "Sospechosos", value: report?.suspicious_count ?? 0, icon: ShieldAlert, tone: "orange" },
     { label: "Intrusos", value: report?.intruder_count ?? 0, icon: ShieldAlert, tone: "red" },
   ];

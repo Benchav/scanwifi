@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from scanwifi.discovery.arp_table import normalize_mac
 from scanwifi.domain.models import (
     ConfidenceLevel,
     DeviceCategory,
+    DeviceIdentityGroup,
     DeviceProfile,
     NetworkContext,
     OSFamily,
@@ -70,6 +72,7 @@ class SqliteTrustRepository:
                     expected_os TEXT,
                     trusted INTEGER NOT NULL DEFAULT 1,
                     fingerprint_id TEXT,
+                    identity_id TEXT,
                     last_ip TEXT,
                     notes TEXT,
                     first_seen TEXT NOT NULL,
@@ -130,12 +133,30 @@ class SqliteTrustRepository:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS device_identities (
+                    identity_id TEXT PRIMARY KEY,
+                    label TEXT NOT NULL DEFAULT '',
+                    owner TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
+            self._ensure_column(conn, "known_devices", "identity_id", "TEXT")
             self._ensure_column(conn, "scan_runs", "authorized_count", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "scan_runs", "suspicious_count", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(
+                conn,
+                "scan_runs",
+                "unrecognized_count",
+                "INTEGER NOT NULL DEFAULT 0",
+            )
             self._ensure_column(conn, "scan_runs", "network_json", "TEXT")
             self._ensure_column(conn, "scan_runs", "report_json", "TEXT")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_known_identity ON known_devices(identity_id)"
+            )
             self._ensure_column(conn, "speed_tests", "engine", "TEXT NOT NULL DEFAULT 'native'")
             self._ensure_column(conn, "speed_tests", "tool_version", "TEXT")
             self._ensure_column(conn, "speed_tests", "packet_loss_percent", "REAL")
@@ -261,6 +282,7 @@ class SqliteTrustRepository:
             expected_os=OSFamily(os_raw) if os_raw else None,
             trusted=bool(row["trusted"]),
             fingerprint_id=row["fingerprint_id"],
+            identity_id=row["identity_id"],
             last_ip=row["last_ip"],
             notes=row["notes"],
             first_seen=datetime.fromisoformat(str(row["first_seen"])),
@@ -306,8 +328,9 @@ class SqliteTrustRepository:
                 """
                 INSERT INTO known_devices (
                     mac, alias, owner, expected_category, expected_os,
-                    trusted, fingerprint_id, last_ip, notes, first_seen, last_seen
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    trusted, fingerprint_id, identity_id, last_ip, notes,
+                    first_seen, last_seen
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(mac) DO UPDATE SET
                     alias = excluded.alias,
                     owner = excluded.owner,
@@ -321,6 +344,7 @@ class SqliteTrustRepository:
                         excluded.fingerprint_id,
                         known_devices.fingerprint_id
                     ),
+                    identity_id = COALESCE(excluded.identity_id, known_devices.identity_id),
                     last_ip = COALESCE(excluded.last_ip, known_devices.last_ip),
                     notes = COALESCE(excluded.notes, known_devices.notes),
                     last_seen = excluded.last_seen
@@ -333,6 +357,7 @@ class SqliteTrustRepository:
                     record.expected_os.value if record.expected_os else None,
                     1 if record.trusted else 0,
                     record.fingerprint_id,
+                    record.identity_id,
                     record.last_ip,
                     record.notes,
                     record.first_seen.isoformat(),
@@ -346,12 +371,26 @@ class SqliteTrustRepository:
         if not normalized:
             return False
         with self._connect() as conn:
+            row = conn.execute(
+                "SELECT identity_id FROM known_devices WHERE mac = ?",
+                (normalized,),
+            ).fetchone()
             cursor = conn.execute("DELETE FROM known_devices WHERE mac = ?", (normalized,))
             conn.execute("DELETE FROM device_names WHERE mac = ?", (normalized,))
+            if row is not None and row["identity_id"]:
+                remaining = conn.execute(
+                    "SELECT COUNT(*) AS total FROM known_devices WHERE identity_id = ?",
+                    (row["identity_id"],),
+                ).fetchone()
+                if remaining is not None and int(remaining["total"]) == 0:
+                    conn.execute(
+                        "DELETE FROM device_identities WHERE identity_id = ?",
+                        (row["identity_id"],),
+                    )
             return cursor.rowcount > 0
 
     def set_device_alias(self, mac: str, alias: str, source: str = "manual") -> str:
-        """Persist a custom device name independently from the trust baseline."""
+        """Persist a custom device name and propagate it across linked MACs."""
         normalized = normalize_mac(mac)
         if not normalized:
             raise ValueError(f"MAC invalida: {mac}")
@@ -362,22 +401,220 @@ class SqliteTrustRepository:
             cleaned = cleaned[:80].rstrip()
         now = datetime.now(UTC).isoformat()
         with self._connect() as conn:
+            row = conn.execute(
+                "SELECT identity_id FROM known_devices WHERE mac = ?",
+                (normalized,),
+            ).fetchone()
+            identity_id = (
+                str(row["identity_id"]) if row is not None and row["identity_id"] else None
+            )
+            targets = [normalized]
+            if identity_id:
+                members = conn.execute(
+                    "SELECT mac FROM known_devices WHERE identity_id = ?",
+                    (identity_id,),
+                ).fetchall()
+                targets = [str(member["mac"]) for member in members] or [normalized]
+                if normalized not in targets:
+                    targets.append(normalized)
+            for target in targets:
+                conn.execute(
+                    """
+                    INSERT INTO device_names (mac, alias, source, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(mac) DO UPDATE SET
+                        alias = excluded.alias,
+                        source = excluded.source,
+                        updated_at = excluded.updated_at
+                    """,
+                    (target, cleaned, source, now, now),
+                )
+                conn.execute(
+                    "UPDATE known_devices SET alias = ? WHERE mac = ?",
+                    (cleaned, target),
+                )
+            if identity_id:
+                conn.execute(
+                    """
+                    UPDATE device_identities
+                    SET label = ?, updated_at = ?
+                    WHERE identity_id = ?
+                    """,
+                    (cleaned, now, identity_id),
+                )
+        return cleaned
+
+    def ensure_identity(
+        self,
+        mac: str,
+        label: str | None = None,
+        owner: str | None = None,
+    ) -> str:
+        """Return the identity for a known MAC, creating one when necessary."""
+        normalized = normalize_mac(mac)
+        if not normalized:
+            raise ValueError(f"MAC invalida: {mac}")
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM known_devices WHERE mac = ?",
+                (normalized,),
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"La MAC {normalized} no existe en el inventario.")
+            existing_identity = row["identity_id"]
+            clean_label = " ".join((label or "").split()).strip()
+            if existing_identity:
+                identity_id = str(existing_identity)
+                if clean_label:
+                    conn.execute(
+                        "UPDATE device_identities "
+                        "SET label = ?, updated_at = ? WHERE identity_id = ?",
+                        (clean_label, now, identity_id),
+                    )
+                if owner is not None:
+                    conn.execute(
+                        "UPDATE device_identities "
+                        "SET owner = ?, updated_at = ? WHERE identity_id = ?",
+                        (owner, now, identity_id),
+                    )
+                return identity_id
+            identity_id = uuid.uuid4().hex[:12]
+            identity_label = clean_label or str(row["alias"] or "")
+            identity_owner = owner if owner is not None else row["owner"]
             conn.execute(
                 """
-                INSERT INTO device_names (mac, alias, source, created_at, updated_at)
+                INSERT INTO device_identities (identity_id, label, owner, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(mac) DO UPDATE SET
-                    alias = excluded.alias,
-                    source = excluded.source,
-                    updated_at = excluded.updated_at
                 """,
-                (normalized, cleaned, source, now, now),
+                (identity_id, identity_label, identity_owner, now, now),
             )
             conn.execute(
-                "UPDATE known_devices SET alias = ? WHERE mac = ?",
-                (cleaned, normalized),
+                "UPDATE known_devices SET identity_id = ? WHERE mac = ?",
+                (identity_id, normalized),
             )
-        return cleaned
+            return identity_id
+
+    def get_identity_macs(self, mac: str) -> list[str]:
+        """Return all MACs that share an identity with the given MAC."""
+        normalized = normalize_mac(mac)
+        if not normalized:
+            return []
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT identity_id FROM known_devices WHERE mac = ?",
+                (normalized,),
+            ).fetchone()
+            if row is None or not row["identity_id"]:
+                return []
+            members = conn.execute(
+                "SELECT mac FROM known_devices WHERE identity_id = ? ORDER BY mac",
+                (row["identity_id"],),
+            ).fetchall()
+        return [str(member["mac"]) for member in members]
+
+    def set_identity_trust(self, identity_id: str, trusted: bool) -> None:
+        """Apply a block/authorize decision to every MAC of the same identity."""
+        if not identity_id:
+            return
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE known_devices SET trusted = ?, last_seen = ? WHERE identity_id = ?",
+                (1 if trusted else 0, now, identity_id),
+            )
+
+    def list_identities(self) -> list[DeviceIdentityGroup]:
+        """Return known devices grouped by identity, including unlinked singletons."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM known_devices ORDER BY alias COLLATE NOCASE, mac"
+            ).fetchall()
+            identity_rows = conn.execute(
+                "SELECT * FROM device_identities ORDER BY label COLLATE NOCASE"
+            ).fetchall()
+        identity_meta = {
+            str(row["identity_id"]): (str(row["label"] or ""), row["owner"])
+            for row in identity_rows
+        }
+        grouped: dict[str, list[TrustRecord]] = {}
+        for row in rows:
+            record = self._row_to_trust_record(row)
+            key = record.identity_id or f"mac:{record.mac}"
+            grouped.setdefault(key, []).append(record)
+        groups: list[DeviceIdentityGroup] = []
+        for key, members in grouped.items():
+            if key.startswith("mac:"):
+                record = members[0]
+                groups.append(
+                    DeviceIdentityGroup(
+                        identity_id=None,
+                        label=record.alias,
+                        owner=record.owner,
+                        trusted=record.trusted,
+                        macs=[record.mac],
+                        primary_mac=record.mac,
+                        last_ip=record.last_ip,
+                        expected_category=record.expected_category,
+                        expected_os=record.expected_os,
+                    )
+                )
+                continue
+            meta_label, meta_owner = identity_meta.get(key, ("", None))
+            label = next((member.alias for member in members if member.alias), meta_label)
+            owner = next((member.owner for member in members if member.owner), meta_owner)
+            last_ip = next((member.last_ip for member in members if member.last_ip), None)
+            expected_category = next(
+                (
+                    member.expected_category
+                    for member in members
+                    if member.expected_category is not None
+                ),
+                None,
+            )
+            expected_os = next(
+                (member.expected_os for member in members if member.expected_os is not None),
+                None,
+            )
+            macs = sorted(member.mac for member in members)
+            groups.append(
+                DeviceIdentityGroup(
+                    identity_id=key,
+                    label=label,
+                    owner=owner,
+                    trusted=all(member.trusted for member in members),
+                    macs=macs,
+                    primary_mac=macs[0],
+                    last_ip=last_ip,
+                    expected_category=expected_category,
+                    expected_os=expected_os,
+                )
+            )
+        groups.sort(
+            key=lambda group: (not group.trusted, group.label.casefold(), group.primary_mac)
+        )
+        return groups
+
+    def update_report_snapshot(self, report: ScanReport) -> None:
+        """Persist updated counts and resolved device names for an existing scan."""
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE scan_runs
+                SET total_devices = ?, authorized_count = ?, intruder_count = ?,
+                    suspicious_count = ?, unrecognized_count = ?, report_json = ?
+                WHERE scan_id = ?
+                """,
+                (
+                    report.total_devices,
+                    report.authorized_count,
+                    report.intruder_count,
+                    report.suspicious_count,
+                    report.unrecognized_count,
+                    report.model_dump_json(),
+                    report.scan_id,
+                ),
+            )
 
     def get_device_alias(self, mac: str) -> str | None:
         """Return the custom name for a MAC, if one was assigned."""
@@ -402,8 +639,8 @@ class SqliteTrustRepository:
                 INSERT INTO scan_runs (
                     scan_id, started_at, completed_at, duration_seconds,
                     subnet_cidr, total_devices, authorized_count, intruder_count,
-                    suspicious_count, network_json, report_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    suspicious_count, unrecognized_count, network_json, report_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     report.scan_id,
@@ -415,6 +652,7 @@ class SqliteTrustRepository:
                     report.authorized_count,
                     report.intruder_count,
                     report.suspicious_count,
+                    report.unrecognized_count,
                     json.dumps(report.network.model_dump(mode="json"), ensure_ascii=False),
                     report.model_dump_json(),
                 ),
@@ -531,7 +769,8 @@ class SqliteTrustRepository:
             rows = conn.execute(
                 """
                 SELECT scan_id, started_at, completed_at, duration_seconds, subnet_cidr,
-                       total_devices, authorized_count, intruder_count, suspicious_count
+                       total_devices, authorized_count, intruder_count, suspicious_count,
+                       unrecognized_count
                 FROM scan_runs ORDER BY completed_at DESC LIMIT ?
                 """,
                 (safe_limit,),
@@ -547,6 +786,7 @@ class SqliteTrustRepository:
                 authorized_count=int(row["authorized_count"] or 0),
                 intruder_count=int(row["intruder_count"] or 0),
                 suspicious_count=int(row["suspicious_count"] or 0),
+                unrecognized_count=int(row["unrecognized_count"] or 0),
             )
             for row in rows
         ]
@@ -592,6 +832,7 @@ class SqliteTrustRepository:
             authorized_count=int(row["authorized_count"] or 0),
             intruder_count=int(row["intruder_count"] or 0),
             suspicious_count=int(row["suspicious_count"] or 0),
+            unrecognized_count=int(row["unrecognized_count"] or 0),
             devices=devices,
         )
 

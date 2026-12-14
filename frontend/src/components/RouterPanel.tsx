@@ -107,6 +107,10 @@ export function RouterPanel({
             <strong>{status.model ?? "No expuesto"}</strong>
           </div>
           <div>
+            <span>Firmware</span>
+            <strong>{status.firmware ?? "No expuesto"}</strong>
+          </div>
+          <div>
             <span>Gateway</span>
             <strong>{status.gateway_ip ?? "—"}</strong>
           </div>
@@ -117,8 +121,10 @@ export function RouterPanel({
         </div>
       ) : (
         <p className="panel-copy">
-          Detecta si el router expone una lista de clientes DHCP. Si no lo hace, el panel usará
-          presencia, importación de clientes y nombres manuales, sin inventar datos.
+          Detecta si el router expone una lista de clientes DHCP. En Hitron/CHITA se consultan
+          <span className="mono"> /1/Device/Hosts</span> y{" "}
+          <span className="mono">/1/Device/WiFi/Client</span>. Si el firmware no los expone, el
+          panel usará presencia, importación de clientes y nombres manuales, sin inventar datos.
         </p>
       )}
 

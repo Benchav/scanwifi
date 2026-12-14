@@ -2,8 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+
+import httpx
+
 from scanwifi.discovery.nmap_provider import parse_nmap_xml
-from scanwifi.router.hitron import _parse_client
+from scanwifi.router.base import RouterCredentials
+from scanwifi.router.hitron import (
+    HitronProvider,
+    _js_escape,
+    _parse_client,
+    decode_router_text,
+    parse_client_payloads,
+)
 from scanwifi.router.tr064 import parse_tr064_description, parse_tr064_response
 from scanwifi.web.speedtest import _parse_ookla_json
 
@@ -66,6 +77,177 @@ def test_hitron_client_parser_only_uses_router_fields() -> None:
     assert client.active is True
     assert client.rssi == -61
     assert client.band == "5GHz"
+
+
+def test_hitron_hosts_list_parser_uses_real_names_only() -> None:
+    payload = {
+        "errCode": "000",
+        "HostNumberOfEntries": "3",
+        "Hosts_List": [
+            {
+                "hostName": "iPhone%20de%20Joshua",
+                "ip": "192.168.1.20",
+                "macAddr": "AA:BB:CC:DD:EE:20",
+                "addressSource": "DHCP-IP",
+                "connectType": "Wireless",
+                "status": "1",
+                "hostNum": 3,
+            },
+            {
+                "hostName": "unknown",
+                "ip": "192.168.1.21",
+                "macAddr": "AA:BB:CC:DD:EE:21",
+                "addressSource": "DHCP-IP",
+                "connectType": "Ethernet",
+                "status": "0",
+                "hostNum": 3,
+            },
+            {
+                "hostName": "Android",
+                "ip": "fe80::1",
+                "macAddr": "AA:BB:CC:DD:EE:22",
+                "status": "1",
+            },
+        ],
+    }
+    clients = parse_client_payloads(payload)
+    assert len(clients) == 3
+    first = clients[0]
+    assert first.mac == "AA:BB:CC:DD:EE:20"
+    assert first.ip == "192.168.1.20"
+    assert first.hostname == "iPhone de Joshua"
+    assert first.active is True
+    assert first.interface_type == "Wireless"
+    assert first.source == "hitron"
+    second = clients[1]
+    assert second.hostname is None
+    assert second.active is False
+    assert second.interface_type == "Ethernet"
+    third = clients[2]
+    assert third.hostname == "Android"
+    assert third.ip is None
+    assert third.mac == "AA:BB:CC:DD:EE:22"
+
+
+def test_hitron_wifi_client_list_parses_rssi_and_band() -> None:
+    clients = parse_client_payloads(
+        {
+            "Client_List": [
+                {
+                    "hostname": "TV%20Sala",
+                    "mac": "aa:bb:cc:dd:ee:30",
+                    "band": "5G",
+                    "rssi": "-58dBm",
+                }
+            ]
+        }
+    )
+    assert len(clients) == 1
+    assert clients[0].hostname == "TV Sala"
+    assert clients[0].band == "5G"
+    assert clients[0].rssi == -58
+    assert clients[0].active is None
+
+
+def test_hitron_login_escape_matches_browser_behavior() -> None:
+    assert decode_router_text("Sala%20TV%20%u00f1") == "Sala TV ñ"
+    assert _js_escape("clave segura!") == "clave%20segura%21"
+    assert _js_escape("user@example.com") == "user@example.com"
+
+
+def test_hitron_provider_authenticates_and_reads_real_hosts() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/":
+            return httpx.Response(200, text="<html>HitronEXT CHITA3.1</html>")
+        if path == "/1/Device/CM/Version":
+            return httpx.Response(
+                200,
+                json={
+                    "modelName": "CHITA3.1",
+                    "Model": "CHITA3.1 (1B)",
+                    "SoftwareVersion": "7.3.5.3.1b2",
+                    "SerialNum": "TEST",
+                },
+            )
+        if path == "/1/Device/Users/Login" and request.method == "POST":
+            body = request.content.decode("utf-8")
+            assert "admin" in body and "secret" in body
+            return httpx.Response(200, json={"result": "success"})
+        if path == "/1/Device/Hosts":
+            return httpx.Response(
+                200,
+                json={
+                    "HostNumberOfEntries": "2",
+                    "Hosts_List": [
+                        {
+                            "hostName": "iPhone%20de%20Joshua",
+                            "ip": "192.168.1.20",
+                            "macAddr": "AA:BB:CC:DD:EE:20",
+                            "addressSource": "DHCP-IP",
+                            "connectType": "Wireless",
+                            "status": "1",
+                        },
+                        {
+                            "hostName": "unknown",
+                            "ip": "192.168.1.21",
+                            "macAddr": "AA:BB:CC:DD:EE:21",
+                            "addressSource": "DHCP-IP",
+                            "connectType": "Ethernet",
+                            "status": "1",
+                        },
+                    ],
+                },
+            )
+        if path == "/1/Device/WiFi/Client":
+            return httpx.Response(
+                200,
+                json={
+                    "Client_List": [
+                        {
+                            "hostname": "iPhone%20de%20Joshua",
+                            "mac": "AA:BB:CC:DD:EE:20",
+                            "band": "5G",
+                            "rssi": "-55",
+                        }
+                    ]
+                },
+            )
+        if path.startswith("/1/Device/"):
+            return httpx.Response(
+                200,
+                text="<html>login</html>",
+                headers={"content-type": "text/html"},
+            )
+        return httpx.Response(404)
+
+    async def scenario() -> None:
+        provider = HitronProvider("192.168.1.1")
+        provider._client = httpx.AsyncClient(  # noqa: SLF001 - inject deterministic transport
+            base_url="http://192.168.1.1",
+            transport=httpx.MockTransport(handler),
+        )
+        info = await provider.detect()
+        assert info is not None
+        assert info.model == "CHITA3.1 (1B)"
+        assert await provider.authenticate(
+            RouterCredentials(username="admin", password="secret")
+        )
+        clients = await provider.get_clients()
+        assert len(clients) == 2
+        iphone = next(client for client in clients if client.mac == "AA:BB:CC:DD:EE:20")
+        assert iphone.hostname == "iPhone de Joshua"
+        assert iphone.ip == "192.168.1.20"
+        assert iphone.band == "5G"
+        assert iphone.rssi == -55
+        assert iphone.interface_type == "Wireless"
+        assert iphone.active is True
+        unnamed = next(client for client in clients if client.mac == "AA:BB:CC:DD:EE:21")
+        assert unnamed.hostname is None
+        assert info.error is None
+        await provider.close()
+
+    asyncio.run(scenario())
 
 
 def test_ookla_json_is_converted_from_bytes_per_second_to_mbps() -> None:

@@ -23,7 +23,16 @@ Opciones:
 - `--no-browser`: no abre el navegador automaticamente.
 - `--db`: base de datos SQLite alternativa.
 
-El panel permite escanear, ver evidencia, autorizar/bloquear dispositivos, crear linea base, consultar Wi-Fi, ejecutar Speedtest.net, ver historial y exportar reportes.
+El panel permite escanear, ver evidencia, diagnosticar nombres, vincular identidades multi-MAC, autorizar/bloquear dispositivos, crear linea base, consultar Wi-Fi, ejecutar Speedtest.net, ver historial y exportar reportes.
+
+### Panel: diagnostico de nombres e identidades
+
+En `Dispositivos` abre la ficha de un equipo:
+
+- **Diagnostico de nombres** muestra por protocolo si respondio un nombre real, una respuesta generica descartada (por ejemplo `Android`), nada o un error.
+- **Resolver nombres ahora** ejecuta una consulta activa mDNS, SSDP, WS-Discovery, NetBIOS, LLMNR, DNS inverso, SNMP y HTTP para ese equipo y guarda la evidencia.
+- Si un telefono cambio su MAC privada, aparece como `NO RECONOCIDO`. En **Vincular a un equipo conocido** elige la identidad del mismo telefono y pulsa **Vincular y autorizar**. El nombre y la autorizacion se comparten entre las MAC vinculadas.
+- **Bloquear** sobre una identidad bloquea todas sus MAC y muestra `INTRUSO`; un equipo nuevo sin bloquear nunca se llama intruso automaticamente.
 
 ### Panel: validar por presencia
 
@@ -50,7 +59,7 @@ Opciones principales:
 - `--subnet`, `-s`: Subred IPv4 en formato CIDR (ej. `192.168.1.0/24`). Si se omite, se detecta automaticamente.
 - `--interface`, `-i`: Nombre exacto de la interfaz de red a utilizar.
 - `--sort`: Criterio de ordenamiento de la lista:
-  - `status` (predeterminado): muestra primero `INTRUSO`, luego `SOSPECHOSO`, `AUTORIZADO` y `GATEWAY`.
+  - `status` (predeterminado): muestra primero `INTRUSO`, luego `SOSPECHOSO`, `NO RECONOCIDO`, `SIN VALIDAR`, `AUTORIZADO` y `GATEWAY`.
   - `os`: agrupa por sistema operativo (`Android`, `iOS`, `Windows`, `Linux`, `macOS`, `Embebido/RTOS`).
   - `type`: agrupa por categoria (`Telefono`, `Smart TV`, `TV Box/Streaming`, `Impresora`, `PC/Laptop`, etc.).
   - `ip`: orden numerico ascendente de IP.

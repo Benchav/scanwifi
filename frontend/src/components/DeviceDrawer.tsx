@@ -4,7 +4,9 @@ import {
   Clock3,
   Cpu,
   Fingerprint,
+  Link2,
   Network,
+  RefreshCw,
   Router,
   ShieldCheck,
   ShieldQuestion,
@@ -13,12 +15,13 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { DeviceProfile, RouterStatus } from "../types";
+import type { DeviceProfile, IdentitySummary, RouterStatus } from "../types";
 import {
   categoryLabel,
   confidenceClass,
   connectionSummary,
   deviceName,
+  diagnosticStatusLabel,
   formatDateTime,
   formatRelative,
   nameSourceLabel,
@@ -31,9 +34,11 @@ interface DeviceDrawerProps {
   device: DeviceProfile | null;
   busyAction: string | null;
   routerStatus: RouterStatus | null;
+  identities: IdentitySummary[];
   onClose: () => void;
-  onAuthorize: (identifier: string, alias?: string) => void;
+  onAuthorize: (identifier: string, alias?: string, linkToMac?: string) => void;
   onSaveAlias: (identifier: string, alias: string) => void;
+  onResolveName: (identifier: string) => void;
   onBlock: (identifier: string) => void;
   onBlockRouter: (identifier: string, mac: string) => void;
   onRemove: (identifier: string) => void;
@@ -43,20 +48,24 @@ export function DeviceDrawer({
   device,
   busyAction,
   routerStatus,
+  identities,
   onClose,
   onAuthorize,
   onSaveAlias,
+  onResolveName,
   onBlock,
   onBlockRouter,
   onRemove,
 }: DeviceDrawerProps) {
   const [alias, setAlias] = useState("");
+  const [linkTarget, setLinkTarget] = useState("");
 
   useEffect(() => {
     const currentAlias = device?.alias?.startsWith("Dispositivo ")
       ? ""
       : device?.alias;
     setAlias(device?.display_name ?? currentAlias ?? device?.hostname ?? "");
+    setLinkTarget("");
   }, [device]);
 
   useEffect(() => {
@@ -72,8 +81,21 @@ export function DeviceDrawer({
   const busy = busyAction !== null;
   const authorizing = busyAction === `trust:${identifier}`;
   const savingName = busyAction === `name:${identifier}`;
+  const resolving = busyAction === `resolve:${identifier}`;
   const blocking = busyAction === `block:${identifier}`;
   const removing = busyAction === `remove:${identifier}`;
+  const canLink =
+    !device.is_gateway &&
+    !device.is_local_host &&
+    device.trust_status !== "AUTORIZADO" &&
+    device.trust_status !== "GATEWAY";
+  const linkCandidates = identities.filter(
+    (identity) =>
+      identity.trusted &&
+      identity.expected_category !== "Router/AP" &&
+      !(device.mac && identity.macs.includes(device.mac)) &&
+      identity.macs.length > 0,
+  );
 
   return (
     <div className="drawer-backdrop" onClick={onClose} role="presentation">
@@ -107,7 +129,9 @@ export function DeviceDrawer({
         <div className="name-card">
           <div className="name-card__main">
             <span className="name-card__label">Nombre detectado</span>
-            <strong>{device.display_name ?? "El dispositivo no expone su nombre"}</strong>
+            <strong>
+              {device.display_name ?? device.alias ?? "El dispositivo no expone su nombre"}
+            </strong>
             <em>
               {nameSourceLabel(device.name_source)}
               {device.name_confidence ? ` · confianza ${device.name_confidence}` : ""}
@@ -136,6 +160,47 @@ export function DeviceDrawer({
           </details>
         )}
 
+        <div className="drawer__section">
+          <div className="drawer__section-title">
+            <Network size={16} /> Diagnóstico de nombres
+            <button
+              type="button"
+              className="btn btn--ghost btn--small"
+              onClick={() => onResolveName(identifier)}
+              disabled={busy}
+            >
+              <RefreshCw size={13} className={resolving ? "spin" : ""} />
+              {resolving ? "Consultando..." : "Resolver nombres ahora"}
+            </button>
+          </div>
+          {device.name_diagnostics.length === 0 ? (
+            <p className="muted-text">
+              Sin diagnóstico registrado. Ejecuta “Resolver nombres ahora”.
+            </p>
+          ) : (
+            <div className="diagnostic-list">
+              {device.name_diagnostics.map((item) => (
+                <div
+                  className={`diagnostic-row diagnostic-row--${item.status}`}
+                  key={item.protocol}
+                >
+                  <span className="diagnostic-row__protocol">
+                    {nameSourceLabel(item.protocol)}
+                  </span>
+                  <span className="diagnostic-row__status">
+                    {diagnosticStatusLabel(item.status)}
+                  </span>
+                  <p>{item.detail}</p>
+                </div>
+              ))}
+            </div>
+          )}
+          <p className="muted-text name-hint">
+            Consulta mDNS, SSDP, WS-Discovery, NetBIOS, LLMNR, DNS inverso, SNMP y HTTP solo para
+            este equipo. Solo se muestra un nombre si alguna fuente real lo expone.
+          </p>
+        </div>
+
         <div className="drawer__grid">
           <div className="detail-item">
             <span>Dirección IP</span>
@@ -146,6 +211,21 @@ export function DeviceDrawer({
             <strong>{device.mac ?? "No detectada"}</strong>
             {device.mac_randomized && !device.is_gateway && <em>MAC aleatoria / privada</em>}
           </div>
+          {device.linked_macs.length > 1 && (
+            <div className="detail-item identity-links">
+              <span>Identidad vinculada · {device.linked_macs.length} MACs</span>
+              <div className="chip-grid">
+                {device.linked_macs.map((mac) => (
+                  <span
+                    key={mac}
+                    className={`chip chip--mono ${mac === device.mac ? "chip--current" : ""}`}
+                  >
+                    {mac}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
           <div className="detail-item">
             <span>Fabricante</span>
             <strong>{device.brand ?? "Desconocido"}</strong>
@@ -304,8 +384,37 @@ export function DeviceDrawer({
           {!device.display_name && (
             <p className="muted-text name-hint">
               Este equipo no anuncia su nombre por mDNS, SSDP, NetBIOS ni DNS. Asigna uno exacto
-              aquí; se guardará y aparecerá en todos los escaneos.
+              aquí; se guardará y aparecerá en todos los escaneos. También puedes ejecutar
+              “Resolver nombres ahora” en el diagnóstico.
             </p>
+          )}
+          {canLink && linkCandidates.length > 0 && (
+            <label className="field">
+              <span>
+                <Link2 size={12} /> Vincular a un equipo conocido (si cambió su MAC privada)
+              </span>
+              <select
+                value={linkTarget}
+                onChange={(event) => setLinkTarget(event.target.value)}
+              >
+                <option value="">No vincular: autorizar como identidad propia</option>
+                {linkCandidates.map((identity) => {
+                  const details = [
+                    identity.expected_category,
+                    identity.last_ip ? `IP ${identity.last_ip}` : null,
+                    identity.macs.length > 1
+                      ? `${identity.macs.length} MACs`
+                      : identity.primary_mac,
+                  ].filter(Boolean);
+                  return (
+                    <option key={identity.primary_mac} value={identity.primary_mac}>
+                      {identity.label || "Sin nombre"}
+                      {details.length > 0 ? ` · ${details.join(" · ")}` : ""}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
           )}
           <div className="drawer__actions">
             <button
@@ -319,16 +428,29 @@ export function DeviceDrawer({
             <button
               type="button"
               className="btn btn--primary"
-              onClick={() => onAuthorize(identifier, alias.trim() || undefined)}
+              onClick={() =>
+                onAuthorize(identifier, alias.trim() || undefined, linkTarget || undefined)
+              }
               disabled={busy}
             >
-              <Check size={16} /> {authorizing ? "Autorizando..." : "Autorizar"}
+              <Check size={16} />{" "}
+              {authorizing
+                ? linkTarget
+                  ? "Vinculando..."
+                  : "Autorizando..."
+                : linkTarget
+                  ? "Vincular y autorizar"
+                  : "Autorizar"}
             </button>
             <button
               type="button"
               className="btn btn--danger"
               onClick={() => {
-                if (window.confirm(`¿Bloquear ${deviceName(device)}?`)) onBlock(identifier);
+                const extra =
+                  device.linked_macs.length > 1
+                    ? " Se bloquearán todas las MAC vinculadas a esta identidad."
+                    : "";
+                if (window.confirm(`¿Bloquear ${deviceName(device)}?${extra}`)) onBlock(identifier);
               }}
               disabled={busy}
             >
@@ -363,9 +485,9 @@ export function DeviceDrawer({
           </div>
           <div className="drawer__hint">
             <ShieldCheck size={14} />
-            El nombre personalizado se conserva aunque el equipo use una MAC aleatoria nueva,
-            siempre que la MAC no cambie. Autorizar además fija el perfil esperado para detectar
-            intrusos.
+            Si un teléfono cambió su MAC privada, vincúlalo con su equipo conocido: el nombre,
+            la autorización y el bloqueo se comparten entre todas las MAC de la identidad.
+            Autorizar fija el perfil esperado para detectar cambios reales.
           </div>
           {routerStatus && !routerStatus.supports_block && (
             <p className="muted-text name-hint">

@@ -78,8 +78,20 @@ export function nameSourceLabel(source: string | null | undefined): string {
     router: "Router / DHCP",
     gateway: "Puerta de enlace",
     nmap: "Nmap",
+    wsd: "WS-Discovery",
   };
   return labels[source] ?? source;
+}
+
+export function diagnosticStatusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    found: "Nombre real",
+    generic: "Respuesta genérica",
+    empty: "Sin respuesta",
+    skipped: "No consultado",
+    error: "Error",
+  };
+  return labels[status] ?? status;
 }
 
 export function categoryLabel(category: string): string {
@@ -89,6 +101,7 @@ export function categoryLabel(category: string): string {
 export function trustLabel(status: TrustStatus): string {
   if (status === "SIN VALIDAR") return "Sin validar";
   if (status === "GATEWAY") return "Gateway";
+  if (status === "NO RECONOCIDO") return "No reconocido";
   return status.charAt(0) + status.slice(1).toLowerCase();
 }
 
@@ -100,6 +113,8 @@ export function trustClass(status: TrustStatus): string {
       return "badge badge--intruder";
     case "SOSPECHOSO":
       return "badge badge--suspicious";
+    case "NO RECONOCIDO":
+      return "badge badge--unrecognized";
     case "GATEWAY":
       return "badge badge--gateway";
     default:
@@ -152,8 +167,17 @@ export function sortDevices(
   sortBy: "estado" | "ip" | "nombre" | "tipo",
 ): DeviceProfile[] {
   const copy = [...devices];
+  const compareIp = (a: DeviceProfile, b: DeviceProfile) => {
+    const left = a.ip.split(".").map(Number);
+    const right = b.ip.split(".").map(Number);
+    for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+      const diff = (left[index] ?? 0) - (right[index] ?? 0);
+      if (diff !== 0) return diff;
+    }
+    return 0;
+  };
   if (sortBy === "ip") {
-    return copy.sort((a, b) => a.ip.localeCompare(b.ip, undefined, { numeric: true }));
+    return copy.sort(compareIp);
   }
   if (sortBy === "nombre") {
     return copy.sort((a, b) => deviceName(a).localeCompare(deviceName(b), "es"));
@@ -164,9 +188,12 @@ export function sortDevices(
   const order: Record<TrustStatus, number> = {
     INTRUSO: 0,
     SOSPECHOSO: 1,
-    "SIN VALIDAR": 2,
-    AUTORIZADO: 3,
-    GATEWAY: 4,
+    "NO RECONOCIDO": 2,
+    "SIN VALIDAR": 3,
+    AUTORIZADO: 4,
+    GATEWAY: 5,
   };
-  return copy.sort((a, b) => order[a.trust_status] - order[b.trust_status] || a.ip.localeCompare(b.ip));
+  return copy.sort(
+    (a, b) => order[a.trust_status] - order[b.trust_status] || compareIp(a, b),
+  );
 }

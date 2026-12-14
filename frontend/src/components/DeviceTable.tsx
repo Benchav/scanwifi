@@ -31,6 +31,7 @@ import {
 const FILTERS: Array<{ key: DeviceFilter; label: string }> = [
   { key: "todos", label: "Todos" },
   { key: "autorizados", label: "Autorizados" },
+  { key: "noreconocidos", label: "No reconocidos" },
   { key: "pendientes", label: "Sin validar" },
   { key: "sospechosos", label: "Sospechosos" },
   { key: "intrusos", label: "Intrusos" },
@@ -69,6 +70,7 @@ export function DeviceTable({ devices, onSelect, compact = false }: DeviceTableP
     const result = devices.filter((device) => {
       if (filter === "autorizados" && device.trust_status !== "AUTORIZADO") return false;
       if (filter === "pendientes" && device.trust_status !== "SIN VALIDAR") return false;
+      if (filter === "noreconocidos" && device.trust_status !== "NO RECONOCIDO") return false;
       if (filter === "sospechosos" && device.trust_status !== "SOSPECHOSO") return false;
       if (filter === "intrusos" && device.trust_status !== "INTRUSO") return false;
       if (!lowered) return true;
@@ -94,6 +96,7 @@ export function DeviceTable({ devices, onSelect, compact = false }: DeviceTableP
       todos: devices.length,
       autorizados: devices.filter((d) => d.trust_status === "AUTORIZADO").length,
       pendientes: devices.filter((d) => d.trust_status === "SIN VALIDAR").length,
+      noreconocidos: devices.filter((d) => d.trust_status === "NO RECONOCIDO").length,
       sospechosos: devices.filter((d) => d.trust_status === "SOSPECHOSO").length,
       intrusos: devices.filter((d) => d.trust_status === "INTRUSO").length,
     }),

@@ -50,7 +50,7 @@ export function KpiCards({ report, speed, wifi, traffic }: KpiCardsProps) {
           <strong>{alerts}</strong>
           <span className="kpi-card__hint">
             {report
-              ? `${report.intruder_count} intrusos · ${report.suspicious_count} sospechosos`
+              ? `${report.intruder_count} intrusos · ${report.suspicious_count} sospechosos · ${report.unrecognized_count ?? 0} no reconocidos`
               : "Sin datos"}
           </span>
         </div>

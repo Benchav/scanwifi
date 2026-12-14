@@ -96,6 +96,7 @@ class HostCandidate(BaseModel):
 
     ip: str
     mac: str | None = None
+    hostname: str | None = None
     is_gateway: bool = False
     is_local_host: bool = False
     ttl: int | None = None
@@ -139,6 +140,7 @@ class DeviceProfile(BaseModel):
     hostname: str | None = None
     display_name: str | None = None
     name_source: str | None = None
+    name_confidence: ConfidenceLevel | None = None
     alias: str | None = None
     owner: str | None = None
     os_family: OSFamily = OSFamily.UNKNOWN
@@ -163,6 +165,12 @@ class DeviceProfile(BaseModel):
     link_speed_rx_mbps: float | None = None
     link_speed_tx_mbps: float | None = None
     signal_percent: int | None = None
+    router_hostname: str | None = None
+    router_interface: str | None = None
+    router_band: str | None = None
+    router_rssi: int | None = None
+    router_active: bool | None = None
+    router_source: str | None = None
 
 
 class TrustRecord(BaseModel):
@@ -225,3 +233,9 @@ class SpeedTestResult(BaseModel):
     public_ip: str | None = None
     source: str = "speedtest.net"
     duration_seconds: float = 0.0
+    engine: str = "native"
+    tool_version: str | None = None
+    packet_loss_percent: float | None = None
+    loaded_latency_ms: float | None = None
+    data_used_mb: float | None = None
+    result_url: str | None = None

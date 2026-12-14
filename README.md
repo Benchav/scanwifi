@@ -19,8 +19,13 @@ Combina un motor Python asíncrono (ARP, ICMP, TCP, mDNS, SSDP/UPnP, WSD, NetBIO
   - Puertos TCP de alta señal, banners SSH/HTTP y títulos de paneles web.
   - TTL y base OUI IEEE/Wireshark.
 - Clasificación de SO (`Android`, `iOS`, `Windows`, `Linux`, `macOS`, `Embebido/RTOS`) y tipo de dispositivo.
-- Resolución de nombres exactos desde mDNS/Bonjour, SSDP/UPnP, NetBIOS, LLMNR, SNMP, DNS inverso, hostname local y títulos HTTP.
-- Filtro de nombres genéricos (`WPS Access Point`, `Unspecified`, `Iniciar sesión`, MAC/UUID) para no mostrar etiquetas inútiles.
+- Resolución de nombres exactos desde mDNS/Bonjour, SSDP/UPnP, NetBIOS, LLMNR, SNMP, DNS inverso, hostname local, títulos HTTP, Nmap y lista de clientes del router.
+- **Cero nombres inventados:** si un dispositivo no expone su nombre, se muestra “Nombre no expuesto” con su IP, MAC, fabricante, perfil y evidencia; nunca una etiqueta falsa.
+- **Modo validación por presencia:** apaga el Wi-Fi de un dispositivo desconocido, observa cuál desaparece y asígnale su nombre real.
+- **Integración de router global:** TR-064 genérico, detección Hitron/CHITA, importación de listas DHCP y proveedores opcionales.
+- **Acciones de seguridad:** bloqueo real en router cuando la API lo permite; guía y generación segura para cambiar la contraseña Wi-Fi.
+- **Precisión opcional:** Nmap y Npcap/Scapy se detectan y se usan si están instalados.
+- **Speedtest oficial:** CLI de Ookla para Windows con descarga autorizada desde la fuente oficial; fallback nativo identificado.
 - Nombre personalizado persistente por MAC para equipos que no publican su nombre, independiente de la autorización.
 - Confianza ponderada con evidencia auditable para cada clasificación.
 - Detección de MAC aleatoria/privada, conflictos y dispositivos nuevos.
@@ -97,15 +102,37 @@ El panel intenta obtener el nombre real desde todas las fuentes disponibles:
 | :--- | :--- | :--- |
 | mDNS / Bonjour | `ChavLau`, `Sala de estar`, `TV Box Sala` | Muy alta |
 | SSDP / UPnP | `CHITA3`, `[LG] webOS TV` | Alta |
+| Router / DHCP | hostname real de la lista de clientes | Alta |
 | SNMP | `sysName` del router, NAS o impresora | Alta |
 | NetBIOS / LLMNR | `TIC-MCHAVEZ`, `DESKTOP-CASA` | Alta |
+| Nmap | PTR/hostname descubierto | Media |
 | DNS inverso | `JB`, `iPhone-de-Ana` | Media |
 | Título HTTP local | Panel de router, impresora o NAS | Media |
 | Nombre personalizado | El que escribas en la ficha | Máxima |
 
 Los nombres genéricos como `WPS Access Point`, `Unspecified`, `Iniciar sesión`, direcciones MAC o UUID se descartan automáticamente.
 
-Si un dispositivo no publica su nombre —frecuente en teléfonos con MAC privada— la ficha mostrará **“El dispositivo no expone su nombre”**. Escribe un nombre exacto y pulsa **Guardar nombre**: se guarda por MAC y aparecerá en todos los escaneos futuros.
+Si un dispositivo no publica su nombre —frecuente en teléfonos con MAC privada— la ficha mostrará **“Nombre no expuesto”** y toda la evidencia disponible. No se inventa un nombre a partir de la IP, la marca o el tipo.
+
+### Validación por presencia
+
+1. Abre **Dispositivos → Validar por presencia**.
+2. El panel monitoriza cada IP/IPv6 con ICMP/TCP.
+3. Apaga el Wi-Fi del dispositivo desconocido.
+4. Cuando aparezca como **Desaparecido**, selecciónalo.
+5. Escribe el nombre exacto que reconoces y pulsa **Guardar nombre**.
+6. Enciende de nuevo el Wi-Fi y confirma que reaparece.
+
+Así puedes vincular un teléfono que oculta su nombre sin instalar nada en él.
+
+### Router y bloqueo real
+
+- **TR-064:** estándar para routers compatibles; obtiene hostname, MAC, IP, interfaz y estado.
+- **Hitron/CHITA3.1:** detección de modelo y firmware por la API local; clientes DHCP cuando el firmware expone el endpoint.
+- **Importación:** pega JSON/CSV con MAC, IP y hostname desde cualquier router sin API.
+- **Bloqueo en router:** solo se habilita si el adaptador tiene una operación validada.
+- **Cambio de contraseña Wi-Fi:** flujo guiado con WPA3/WPA2-AES, WPS desactivado y nueva línea base. El panel no cambia la contraseña silenciosamente.
+- **Bloquear en el proyecto** no expulsa al dispositivo; solo lo marca en el inventario.
 
 ## Modos de escaneo
 
@@ -142,8 +169,10 @@ La API se sirve en `http://127.0.0.1:8765/api` y la documentación interactiva e
 | Escaneo | `POST /api/scan`, `GET /api/scan/{id}`, `GET /api/scan/{id}/events`, `POST /api/scan/{id}/cancel` |
 | Reportes | `GET /api/scans/latest`, `GET /api/scans`, `GET /api/scans/{id}` |
 | Dispositivos | `GET /api/devices/{ip_o_mac}`, `POST /api/devices/{id}/trust`, `PUT /api/devices/{id}/alias`, `POST /api/devices/{id}/block`, `DELETE /api/devices/{id}` |
+| Validación | `POST /api/validation/start?duration=180`, `GET /api/validation/{id}`, `POST /api/validation/{id}/stop` |
+| Router | `GET /api/router`, `POST /api/router/configure`, `POST /api/router/refresh`, `POST /api/router/import`, `POST /api/router/block` |
 | Inventario | `POST /api/baseline` |
-| Velocidad | `POST /api/speedtest`, `GET /api/speedtest/{id}`, `GET /api/speedtest/{id}/events`, `GET /api/speedtest/latest`, `GET /api/speedtest/history` |
+| Velocidad | `POST /api/speedtest`, `GET /api/speedtest/{id}`, `GET /api/speedtest/{id}/events`, `GET /api/speedtest/latest`, `GET /api/speedtest/history`, `GET /api/speedtest/engine`, `POST /api/speedtest/install-cli` |
 | Exportación | `GET /api/export?format=csv\|json\|md` |
 | Catálogo | `POST /api/oui/update` |
 
@@ -152,28 +181,28 @@ El progreso del escaneo se transmite por Server-Sent Events (SSE) y el frontend 
 ## Test de velocidad
 
 - Proveedor: **Speedtest.net (Ookla)**.
-- Obtiene IP pública, proveedor de Internet y servidores cercanos.
-- Mide latencia, jitter, bajada y subida.
-- Guarda cada resultado en SQLite y lo muestra en el historial.
-- Consume datos: se ejecuta solo cuando el usuario pulsa el botón.
-- Método:
-  - Selección del servidor más cercano.
-  - Ping con calentamiento previo de conexión y medición TCP/HTTP.
-  - Bajada con 4 flujos paralelos durante 7 segundos.
-  - Subida con 3 flujos paralelos de 1 MB.
-  - Los resultados se guardan automáticamente.
+- Motor preferido: **CLI oficial de Ookla** para Windows x64, descargado desde `install.speedtest.net` solo tras aceptar la licencia.
+- Si el CLI no está instalado o falla, se usa el motor nativo de respaldo y se identifica como tal en el resultado.
+- El resultado incluye herramienta, versión, servidor, ISP, IP pública, latencia, jitter, bajada, subida, pérdida de paquetes cuando está disponible, latencia bajo carga y datos usados.
+- El CLI oficial usa un único servidor, igual que su cliente de referencia; la web de Speedtest puede usar varios servidores. El panel declara el motor para que la comparación sea justa.
+- El test consume datos: se ejecuta solo cuando el usuario pulsa el botón. En conexiones rápidas el CLI oficial puede transferir cientos de MB por prueba; el panel muestra `data_used_mb` y el modo nativo puede consumir menos.
+- Se guarda historial en SQLite y se muestra en la gráfica.
+- No se inventa una velocidad por dispositivo: eso requiere router/AP o agentes instalados.
 
 ## Precisión y límites reales
 
-El motor mejora la detección con un barrido completo de la subred y múltiples protocolos, pero hay límites físicos:
+El motor mejora la detección con ARP/NDP, ICMP/TCP, mDNS/SSDP/WSD, DHCP y router, pero hay límites físicos:
 
 - Un equipo con aislamiento de clientes en el router no puede verse desde otro cliente.
-- Dispositivos apagados, suspendidos o en una VLAN distinta no aparecen.
-- La banda por dispositivo remoto (2.4/5/6 GHz) **no se puede conocer desde un PC**; solo la banda del equipo local y de la red. Para banda por dispositivo se necesita acceso a la tabla de clientes del router.
+- Dispositivos apagados, suspendidos o en una VLAN distinta pueden no aparecer.
+- La banda por dispositivo remoto solo se conoce si el router la expone; el PC no puede verla por sí solo.
+- iPhone/Android pueden usar MAC privada rotatoria y ocultar el nombre.
 - El test de velocidad mide Internet desde este equipo, no el consumo individual de cada dispositivo.
 - Algunos firewalls bloquean ICMP/NetBIOS; el escaneo profundo activa más rutas de detección.
+- El bloqueo MAC puede ser evadido con MAC privada; cambiar la contraseña Wi-Fi es más fuerte.
+- Nmap/Npcap y el CLI oficial de Ookla son opcionales/descargables y no se instalan silenciosamente.
 
-El panel muestra información no detectable como tal, en lugar de inventarla.
+El panel muestra la evidencia y “Nombre no expuesto” cuando no hay dato real, en lugar de inventarlo.
 
 ## Seguridad
 
@@ -182,6 +211,9 @@ El panel muestra información no detectable como tal, en lugar de inventarla.
 - Si usas `--host 0.0.0.0`, el CLI muestra una advertencia.
 - Las peticiones de descubrimiento están limitadas a la subred privada local.
 - Los descriptores UPnP/WSD tienen límites de tamaño y bloqueo de `DOCTYPE`/`ENTITY`.
+- Las credenciales del router se mantienen solo en memoria del servidor local; no se guardan en SQLite, reportes ni git.
+- El bloqueo real y el cambio de contraseña requieren una API compatible y confirmación explícita.
+- El modo presencia solo sondea IPs de la red local.
 
 ## Desarrollo
 

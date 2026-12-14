@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import ipaddress
 import json
 import platform
+import shutil
 import socket
+import subprocess
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -24,7 +27,9 @@ from scanwifi.config import ScanConfig
 from scanwifi.discovery.arp_table import normalize_mac
 from scanwifi.discovery.network_info import detect_dns_servers, detect_network_context
 from scanwifi.domain.models import (
+    ConfidenceLevel,
     DeviceProfile,
+    NameCandidate,
     NetworkContext,
     ScanReport,
     ScanRunSummary,
@@ -32,12 +37,14 @@ from scanwifi.domain.models import (
     SpeedTestResult,
     TrustRecord,
 )
+from scanwifi.engine.naming import is_generic_name, is_probable_generated_label
 from scanwifi.engine.pipeline import (
     apply_manual_alias,
     reconcile_profile_trust,
     recount_report,
 )
 from scanwifi.output.exporters import CsvExporter, JsonExporter, MarkdownExporter
+from scanwifi.router import RouterClient, RouterCredentials, RouterManager
 from scanwifi.storage.sqlite_repo import SqliteTrustRepository
 from scanwifi.web.jobs import (
     JobBusyError,
@@ -46,21 +53,35 @@ from scanwifi.web.jobs import (
     ScanJobManager,
     SpeedTestJobManager,
 )
+from scanwifi.web.presence import PresenceManager
 from scanwifi.web.schemas import (
     ActionResponse,
     BaselineRequest,
     JobEvent,
     NameRequest,
     NetworkOverview,
+    PresenceSessionView,
+    PresenceStartResponse,
+    RouterBlockRequest,
+    RouterClientView,
+    RouterImportRequest,
+    RouterStatusView,
     ScanJobResponse,
     ScanRequest,
     SpeedTestHistory,
+    SpeedTestInstallRequest,
     SpeedTestJobResponse,
     TrafficSample,
     TrustRequest,
     WifiStatus,
 )
-from scanwifi.web.speedtest import get_public_client_info
+from scanwifi.web.schemas import RouterCredentials as RouterCredentialsSchema
+from scanwifi.web.speedtest import (
+    SpeedTestError,
+    find_ookla_cli,
+    get_public_client_info,
+    install_ookla_cli,
+)
 from scanwifi.web.traffic import TrafficMonitor
 from scanwifi.web.wifi import get_wifi_status
 
@@ -87,6 +108,31 @@ def _normalize_oui_catalogue(text: str) -> dict[str, str]:
             vendor = (parts[2] if len(parts) >= 3 and parts[2].strip() else parts[1]).strip()
             parsed[hex_only] = vendor
     return parsed
+
+
+def _npcap_present() -> bool:
+    if platform.system().lower() != "windows":
+        return False
+    try:
+        proc = subprocess.run(
+            ["sc", "query", "npcap"],
+            capture_output=True,
+            text=True,
+            errors="ignore",
+            timeout=3,
+            check=False,
+        )
+        return "RUNNING" in (proc.stdout or "").upper()
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _precision_tools() -> dict[str, bool]:
+    return {
+        "nmap_available": shutil.which("nmap") is not None,
+        "scapy_available": importlib.util.find_spec("scapy") is not None,
+        "npcap_available": _npcap_present(),
+    }
 
 
 class NetworkContextCache:
@@ -126,6 +172,37 @@ def _speed_manager(request: Request) -> SpeedTestJobManager:
     return cast(SpeedTestJobManager, request.app.state.speed_jobs)
 
 
+def _router_status_view(manager: RouterManager, gateway: str | None) -> RouterStatusView:
+    info = manager.info
+    return RouterStatusView(
+        detected=info is not None,
+        provider=info.provider if info else None,
+        manufacturer=info.manufacturer if info else None,
+        model=info.model if info else None,
+        firmware=info.firmware if info else None,
+        gateway_ip=gateway,
+        supports_client_list=bool(info and info.supports_client_list),
+        supports_block=bool(info and info.supports_block),
+        supports_wifi_password=bool(info and info.supports_wifi_password),
+        connected=manager.connected,
+        error=manager.error,
+        clients=[
+            RouterClientView(
+                mac=client.mac,
+                ip=client.ip,
+                hostname=client.hostname,
+                active=client.active,
+                interface_type=client.interface_type,
+                band=client.band,
+                rssi=client.rssi,
+                lease_seconds=client.lease_seconds,
+                source=client.source,
+            )
+            for client in manager.clients
+        ],
+    )
+
+
 def _resolve_device(
     report: ScanReport | None,
     repo: SqliteTrustRepository,
@@ -144,12 +221,70 @@ def _enrich_report(
     report: ScanReport,
     repository: SqliteTrustRepository,
     wifi: WifiStatus | None = None,
+    router_clients: list[RouterClient] | None = None,
 ) -> ScanReport:
-    """Reconcile trust state and annotate local connection metadata."""
+    """Reconcile trust state, merge router evidence, and annotate local metadata."""
     enriched = report.model_copy(deep=True)
     config = ScanConfig(db_path=repository.db_path)
     has_baseline = len(repository.list_all()) > 0
+    router_clients = router_clients or []
+    by_mac = {
+        normalize_mac(device.mac): device
+        for device in enriched.devices
+        if device.mac and normalize_mac(device.mac)
+    }
+    by_ip = {device.ip: device for device in enriched.devices}
+    for client in router_clients:
+        client_mac = normalize_mac(client.mac)
+        device = (by_mac.get(client_mac) if client_mac else None) or (
+            by_ip.get(client.ip) if client.ip else None
+        )
+        if device is None and client.ip:
+            try:
+                ipaddress.IPv4Address(client.ip)
+            except ValueError:
+                continue
+            device = DeviceProfile(ip=client.ip, mac=client_mac)
+            enriched.devices.append(device)
+            by_ip[client.ip] = device
+            if client_mac:
+                by_mac[client_mac] = device
+        if device is None:
+            continue
+        device.router_hostname = client.hostname
+        device.router_interface = client.interface_type
+        device.router_band = client.band
+        device.router_rssi = client.rssi
+        device.router_active = client.active
+        device.router_source = client.source
+        if not device.connection_type and client.interface_type:
+            interface_lower = client.interface_type.lower()
+            device.connection_type = (
+                "Wi-Fi" if "802.11" in interface_lower or "wifi" in interface_lower
+                else client.interface_type
+            )
+        if client.band and not device.band:
+            device.band = client.band
+        if client.rssi is not None and device.signal_percent is None:
+            device.signal_percent = max(0, min(100, int((client.rssi + 90) * 100 / 60)))
+        hostname = (client.hostname or "").strip()
+        if hostname and not is_generic_name(hostname) and not is_probable_generated_label(
+            hostname
+        ):
+            device.name_candidates.append(
+                NameCandidate(value=hostname, source="router", weight=96)
+            )
+            if not device.display_name and not (
+                device.alias and not is_probable_generated_label(device.alias)
+            ):
+                device.display_name = hostname
+                device.name_source = "router"
+                device.name_confidence = ConfidenceLevel.MEDIUM
+            if not device.hostname:
+                device.hostname = hostname
     for device in enriched.devices:
+        if device.alias and is_probable_generated_label(device.alias):
+            device.alias = None
         apply_manual_alias(device, repository)
         reconcile_profile_trust(device, repository, config, has_baseline)
         if device.is_local_host:
@@ -163,9 +298,6 @@ def _enrich_report(
                 device.connection_type = "Ethernet"
         elif device.is_gateway:
             device.connection_type = "Router/AP"
-            if not device.display_name:
-                device.display_name = "Router principal"
-                device.name_source = "gateway"
         elif device.connection_type is None:
             device.connection_type = "LAN"
     return recount_report(enriched)
@@ -228,7 +360,8 @@ def _latest_report(request: Request, repository: SqliteTrustRepository) -> ScanR
     if report is None:
         return None
     wifi = get_wifi_status(include_nearby=False)
-    enriched = _enrich_report(report, repository, wifi)
+    router_manager: RouterManager = request.app.state.router_manager
+    enriched = _enrich_report(report, repository, wifi, router_manager.clients)
     manager.latest_report = enriched
     return enriched
 
@@ -323,8 +456,15 @@ def create_app(
     app.state.static_dir = resolved_static
     app.state.exports_dir = resolved_db.parent / "exports"
     app.state.oui_cache = resolved_db.parent / "oui_cache.json"
+    app.state.tools_dir = resolved_db.parent / "tools"
     app.state.scan_jobs = ScanJobManager(resolved_db, gate)
-    app.state.speed_jobs = SpeedTestJobManager(resolved_db, gate)
+    app.state.speed_jobs = SpeedTestJobManager(
+        resolved_db,
+        gate,
+        tools_dir=app.state.tools_dir,
+    )
+    app.state.router_manager = RouterManager()
+    app.state.presence_manager = PresenceManager()
     app.state.context_cache = NetworkContextCache()
     app.state.traffic_monitor = TrafficMonitor()
 
@@ -362,6 +502,79 @@ def create_app(
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         monitor: TrafficMonitor = request.app.state.traffic_monitor
         return await asyncio.to_thread(monitor.sample, context.interface_name)
+
+    @app.get("/api/router", response_model=RouterStatusView)
+    async def router_status(request: Request, refresh: bool = False) -> RouterStatusView:
+        context = await request.app.state.context_cache.get()
+        manager: RouterManager = request.app.state.router_manager
+        if refresh:
+            await manager.refresh(context.gateway_ip)
+        else:
+            await manager.detect(context.gateway_ip)
+        return _router_status_view(manager, context.gateway_ip)
+
+    @app.post("/api/router/configure", response_model=RouterStatusView)
+    async def router_configure(
+        payload: RouterCredentialsSchema,
+        request: Request,
+    ) -> RouterStatusView:
+        context = await request.app.state.context_cache.get()
+        manager: RouterManager = request.app.state.router_manager
+        await manager.detect(context.gateway_ip)
+        credentials = RouterCredentials(
+            username=payload.username,
+            password=payload.password,
+            base_url=payload.base_url,
+            provider=payload.provider,
+        )
+        await manager.configure(credentials)
+        return _router_status_view(manager, context.gateway_ip)
+
+    @app.post("/api/router/refresh", response_model=RouterStatusView)
+    async def router_refresh(request: Request) -> RouterStatusView:
+        context = await request.app.state.context_cache.get()
+        manager: RouterManager = request.app.state.router_manager
+        await manager.refresh(context.gateway_ip)
+        return _router_status_view(manager, context.gateway_ip)
+
+    @app.post("/api/router/import", response_model=RouterStatusView)
+    async def router_import(payload: RouterImportRequest, request: Request) -> RouterStatusView:
+        context = await request.app.state.context_cache.get()
+        manager: RouterManager = request.app.state.router_manager
+        await manager.detect(context.gateway_ip)
+        manager.import_clients(
+            [
+                RouterClient(
+                    mac=client.mac,
+                    ip=client.ip,
+                    hostname=client.hostname,
+                    active=client.active,
+                    interface_type=client.interface_type,
+                    band=client.band,
+                    rssi=client.rssi,
+                    lease_seconds=client.lease_seconds,
+                    source="import",
+                )
+                for client in payload.clients
+            ]
+        )
+        return _router_status_view(manager, context.gateway_ip)
+
+    @app.post("/api/router/block", response_model=ActionResponse)
+    async def router_block(payload: RouterBlockRequest, request: Request) -> ActionResponse:
+        manager: RouterManager = request.app.state.router_manager
+        if manager.info is None or not manager.info.supports_block:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Este router no expone un bloqueo por API validado. "
+                    "Usa el panel del router o cambia la contrasena Wi-Fi."
+                ),
+            )
+        blocked = await manager.block_client(payload.mac)
+        if not blocked:
+            raise HTTPException(status_code=502, detail="El router no confirmo el bloqueo.")
+        return ActionResponse(ok=True, message="Dispositivo bloqueado en el router")
 
     @app.post("/api/scan", response_model=ScanJobResponse, status_code=202)
     async def start_scan(payload: ScanRequest, request: Request) -> ScanJobResponse:
@@ -441,7 +654,13 @@ def create_app(
         report = await asyncio.to_thread(repository.get_report, scan_id)
         if report is None:
             raise HTTPException(status_code=404, detail="Escaneo no encontrado.")
-        return await asyncio.to_thread(_enrich_report, report, repository, get_wifi_status(False))
+        return await asyncio.to_thread(
+            _enrich_report,
+            report,
+            repository,
+            get_wifi_status(False),
+            request.app.state.router_manager.clients,
+        )
 
     @app.get("/api/devices/{identifier}")
     async def device_detail(identifier: str, request: Request) -> Any:
@@ -470,11 +689,14 @@ def create_app(
                 detail="No se pudo resolver una MAC valida para este dispositivo.",
             )
         now = datetime.now(UTC)
-        alias = payload.alias or device.alias or device.display_name or device.hostname
-        if not alias:
-            alias = f"{device.brand} {device.category.value}".strip() if device.brand else ""
-        if not alias:
-            alias = f"Dispositivo {device.ip}"
+        manual_alias = (
+            device.alias
+            if device.alias and not is_probable_generated_label(device.alias)
+            else None
+        )
+        alias = payload.alias or manual_alias or device.display_name or device.hostname or ""
+        if alias and is_probable_generated_label(alias):
+            alias = ""
         existing = repository.get_by_mac(mac)
         note = (
             "Autorizado desde Scan WiFi JoshBen"
@@ -523,6 +745,8 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         updated = await asyncio.to_thread(_latest_report, request, repository)
+        if updated is not None:
+            request.app.state.presence_manager.update_report(updated)
         return ActionResponse(
             ok=True,
             message=f"Nombre guardado: {saved}",
@@ -577,11 +801,14 @@ def create_app(
             existing = repository.get_by_mac(mac)
             if existing is not None and not existing.trusted:
                 continue
-            alias = device.alias or device.display_name or device.hostname or (
-                f"{device.brand} {device.category.value}".strip()
-                if device.brand
-                else f"Dispositivo {device.ip}"
+            manual_alias = (
+                device.alias
+                if device.alias and not is_probable_generated_label(device.alias)
+                else None
             )
+            alias = manual_alias or device.display_name or device.hostname or ""
+            if alias and is_probable_generated_label(alias):
+                alias = ""
             repository.upsert(
                 TrustRecord(
                     mac=mac,
@@ -604,6 +831,38 @@ def create_app(
             report=updated,
         )
 
+    @app.post("/api/validation/start", response_model=PresenceStartResponse)
+    async def start_validation(
+        request: Request,
+        duration: int = Query(180, ge=30, le=900),
+    ) -> PresenceStartResponse:
+        repository = _repo(request)
+        report = await asyncio.to_thread(_latest_report, request, repository)
+        if report is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Ejecuta un escaneo antes de iniciar la validacion por presencia.",
+            )
+        manager: PresenceManager = request.app.state.presence_manager
+        session = await manager.start(report, duration_seconds=float(duration))
+        return PresenceStartResponse(session=session.snapshot())
+
+    @app.get("/api/validation/{session_id}", response_model=PresenceSessionView)
+    async def validation_state(session_id: str, request: Request) -> PresenceSessionView:
+        manager: PresenceManager = request.app.state.presence_manager
+        session = manager.get(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Sesion de validacion no encontrada.")
+        return session.snapshot()
+
+    @app.post("/api/validation/{session_id}/stop", response_model=PresenceSessionView)
+    async def stop_validation(session_id: str, request: Request) -> PresenceSessionView:
+        manager: PresenceManager = request.app.state.presence_manager
+        session = await manager.stop(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Sesion de validacion no encontrada.")
+        return session.snapshot()
+
     @app.post("/api/speedtest", response_model=SpeedTestJobResponse, status_code=202)
     async def start_speedtest() -> SpeedTestJobResponse:
         try:
@@ -611,6 +870,41 @@ def create_app(
         except JobBusyError as exc:
             raise _job_error(exc) from exc
         return SpeedTestJobResponse(job_id=job.job_id)
+
+    @app.get("/api/speedtest/engine")
+    async def speedtest_engine(request: Request) -> dict[str, Any]:
+        found = await asyncio.to_thread(
+            find_ookla_cli,
+            request.app.state.tools_dir,
+        )
+        return {
+            "engine": "ookla-cli" if found else "native-speedtest-http",
+            "ookla_detected": found is not None,
+            "path": str(found[0]) if found else None,
+            "version": found[1] if found else None,
+            "tools_dir": str(request.app.state.tools_dir),
+        }
+
+    @app.post("/api/speedtest/install-cli")
+    async def install_speedtest_cli(
+        payload: SpeedTestInstallRequest,
+        request: Request,
+    ) -> dict[str, Any]:
+        if not payload.accept_license:
+            raise HTTPException(
+                status_code=400,
+                detail="Debes aceptar la licencia de Ookla para descargar el CLI oficial.",
+            )
+        try:
+            path, version = await install_ookla_cli(request.app.state.tools_dir)
+        except (SpeedTestError, httpx.HTTPError) as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {
+            "ok": True,
+            "path": str(path),
+            "version": version,
+            "engine": "ookla-cli",
+        }
 
     @app.get("/api/speedtest/latest", response_model=SpeedTestResult | None)
     async def latest_speedtest(request: Request) -> SpeedTestResult | None:
@@ -712,6 +1006,7 @@ def create_app(
             "db_path": str(app.state.db_path),
             "cpu_percent": psutil.cpu_percent(interval=None),
             "memory_percent": psutil.virtual_memory().percent,
+            **_precision_tools(),
         }
 
     @app.get("/", include_in_schema=False)

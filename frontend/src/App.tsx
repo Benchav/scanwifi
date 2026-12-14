@@ -13,6 +13,7 @@ import { SpeedTestCard } from "./components/SpeedTestCard";
 import { ToastHost } from "./components/ToastHost";
 import { Topbar } from "./components/Topbar";
 import { TrafficCard } from "./components/TrafficCard";
+import { ValidationPanel } from "./components/ValidationPanel";
 import { WifiView } from "./components/WifiView";
 import { useDashboard } from "./hooks/useDashboard";
 import type { SpeedTestHistory, ViewKey } from "./types";
@@ -75,6 +76,35 @@ function SpeedInsights({ history }: { history: SpeedTestHistory }) {
               <span>Jitter</span>
               <strong>{latest ? `${latest.jitter_ms.toFixed(0)} ms` : "—"}</strong>
               <em>Variación de latencia; menor es más estable.</em>
+            </div>
+            <div>
+              <span>Pérdida de paquetes</span>
+              <strong>
+                {latest?.packet_loss_percent !== null &&
+                latest?.packet_loss_percent !== undefined
+                  ? `${latest.packet_loss_percent.toFixed(1)}%`
+                  : "—"}
+              </strong>
+              <em>Ookla CLI puede reportarla; el fallback puede no tenerla.</em>
+            </div>
+            <div>
+              <span>Latencia bajo carga</span>
+              <strong>
+                {latest?.loaded_latency_ms !== null &&
+                latest?.loaded_latency_ms !== undefined
+                  ? `${latest.loaded_latency_ms.toFixed(0)} ms`
+                  : "—"}
+              </strong>
+              <em>Latencia mientras se transfieren datos; mide la calidad real.</em>
+            </div>
+            <div>
+              <span>Datos usados</span>
+              <strong>
+                {latest?.data_used_mb !== null && latest?.data_used_mb !== undefined
+                  ? `${latest.data_used_mb.toFixed(1)} MB`
+                  : "—"}
+              </strong>
+              <em>Consumo aproximado del test.</em>
             </div>
           </div>
         </article>
@@ -179,6 +209,7 @@ export default function App() {
   const [view, setView] = useState<ViewKey>("resumen");
   const [mode, setMode] = useState<ScanMode>("completo");
   const [selectedIdentifier, setSelectedIdentifier] = useState<string | null>(null);
+  const [showValidation, setShowValidation] = useState(false);
 
   const selectedDevice = useMemo(() => {
     if (!selectedIdentifier || !dashboard.report) return null;
@@ -281,6 +312,7 @@ export default function App() {
               busyAction={dashboard.busyAction}
               onSelect={setSelectedIdentifier}
               onCreateBaseline={() => void dashboard.createBaseline()}
+              onOpenValidation={() => setShowValidation(true)}
             />
           )}
 
@@ -316,9 +348,14 @@ export default function App() {
           {view === "ajustes" && (
             <SettingsView
               report={dashboard.report}
+              routerStatus={dashboard.routerStatus}
               busyAction={dashboard.busyAction}
               onUpdateOui={() => void dashboard.updateOui()}
               onCreateBaseline={() => void dashboard.createBaseline()}
+              onRefreshRouter={dashboard.refreshRouter}
+              onConfigureRouter={dashboard.configureRouter}
+              onImportRouterClients={dashboard.importRouterClients}
+              onInstallOokla={dashboard.installOoklaCli}
             />
           )}
         </main>
@@ -335,15 +372,25 @@ export default function App() {
       <DeviceDrawer
         device={selectedDevice}
         busyAction={dashboard.busyAction}
+        routerStatus={dashboard.routerStatus}
         onClose={() => setSelectedIdentifier(null)}
         onAuthorize={(identifier, alias) => void dashboard.authorizeDevice(identifier, alias)}
         onSaveAlias={(identifier, alias) => void dashboard.saveDeviceAlias(identifier, alias)}
         onBlock={(identifier) => void dashboard.blockDevice(identifier)}
+        onBlockRouter={(identifier, mac) => void dashboard.blockRouter(identifier, mac)}
         onRemove={(identifier) => {
           void dashboard.removeDevice(identifier);
           setSelectedIdentifier(null);
         }}
       />
+      {showValidation && (
+        <ValidationPanel
+          onClose={() => setShowValidation(false)}
+          onSaveAlias={async (identifier, alias) => {
+            await dashboard.saveDeviceAlias(identifier, alias);
+          }}
+        />
+      )}
       <ToastHost toasts={dashboard.toasts} onDismiss={dashboard.dismissToast} />
     </div>
   );

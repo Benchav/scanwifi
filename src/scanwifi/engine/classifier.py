@@ -110,6 +110,9 @@ class DeviceClassifier:
                 NameCandidate(value=cleaned, source=source, weight=weight)
             )
 
+        if host.hostname:
+            add_name(host.hostname, 84, "nmap")
+
         if host.is_local_host:
             local_os, local_host, local_brand, local_model = _read_local_hardware_info()
             add_os(local_os, 95, "local_system", f"Sistema operativo local: {local_os.value}")
@@ -313,6 +316,14 @@ class DeviceClassifier:
                     )
 
         display_name, name_source, ranked_names = select_display_name(name_candidates)
+        name_confidence: ConfidenceLevel | None = None
+        if display_name:
+            if name_source in {"local", "mdns", "ssdp", "netbios", "llmnr", "snmp"}:
+                name_confidence = ConfidenceLevel.HIGH
+            elif name_source in {"rdns", "http", "router", "nmap"}:
+                name_confidence = ConfidenceLevel.MEDIUM
+            else:
+                name_confidence = ConfidenceLevel.LOW
         if hostname_candidates:
             ordered_names = sorted(hostname_candidates, key=lambda x: x[0], reverse=True)
             hostname = next(
@@ -413,6 +424,7 @@ class DeviceClassifier:
             hostname=hostname,
             display_name=display_name,
             name_source=name_source,
+            name_confidence=name_confidence,
             os_family=best_os,
             category=best_cat,
             brand=brand,

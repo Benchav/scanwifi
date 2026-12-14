@@ -154,6 +154,100 @@ class SpeedTestHistory(BaseModel):
     history: list[SpeedTestResult] = Field(default_factory=list)
 
 
+class PresenceDevice(BaseModel):
+    """Live online/offline state used for physical device validation."""
+
+    ip: str
+    mac: str | None = None
+    display_name: str | None = None
+    hostname: str | None = None
+    category: str = "Desconocido"
+    os_family: str = "Desconocido"
+    online: bool = False
+    last_seen: datetime | None = None
+    disappeared_at: datetime | None = None
+    appeared_at: datetime | None = None
+    events: list[str] = Field(default_factory=list)
+
+
+class PresenceSessionView(BaseModel):
+    """State of an active presence-validation session."""
+
+    session_id: str
+    active: bool
+    started_at: datetime
+    expires_at: datetime
+    interval_seconds: float
+    reliability: str
+    instruction: str
+    devices: list[PresenceDevice] = Field(default_factory=list)
+
+
+class PresenceStartResponse(BaseModel):
+    """Session created when starting validation."""
+
+    session: PresenceSessionView
+
+
+class RouterClientView(BaseModel):
+    """A client reported by the router's DHCP/association table."""
+
+    mac: str | None = None
+    ip: str | None = None
+    hostname: str | None = None
+    active: bool | None = None
+    interface_type: str | None = None
+    band: str | None = None
+    rssi: int | None = None
+    lease_seconds: int | None = None
+    source: str = "router"
+
+
+class RouterStatusView(BaseModel):
+    """Detected router integration capabilities."""
+
+    detected: bool = False
+    provider: str | None = None
+    manufacturer: str | None = None
+    model: str | None = None
+    firmware: str | None = None
+    gateway_ip: str | None = None
+    supports_client_list: bool = False
+    supports_block: bool = False
+    supports_wifi_password: bool = False
+    connected: bool = False
+    error: str | None = None
+    clients: list[RouterClientView] = Field(default_factory=list)
+    checked_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class RouterCredentials(BaseModel):
+    """Local router credentials; kept only in the server process memory."""
+
+    provider: str | None = None
+    base_url: str | None = None
+    username: str = ""
+    password: str = ""
+
+
+class RouterImportRequest(BaseModel):
+    """Import a client table from an unsupported router."""
+
+    clients: list[RouterClientView] = Field(default_factory=list)
+
+
+class RouterBlockRequest(BaseModel):
+    """Request a real router-side block by MAC address."""
+
+    mac: str = Field(min_length=1, max_length=32)
+
+
+class SpeedTestInstallRequest(BaseModel):
+    """Explicit consent to download the official Ookla CLI."""
+
+    accept_license: bool = False
+
+
 class DashboardSnapshot(BaseModel):
     """Combined bootstrap payload used by the React application."""
 

@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import io
 import json
+import os
+import platform
+import shutil
+import subprocess
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
@@ -18,7 +25,9 @@ from scanwifi.domain.models import SpeedTestResult
 
 SPEEDTEST_CONFIG_URL = "https://www.speedtest.net/speedtest-config.php"
 SPEEDTEST_SERVERS_URL = "https://www.speedtest.net/api/js/servers?engine=js&limit=20"
-USER_AGENT = "ScanWiFiJoshBen/0.2 (+local network dashboard)"
+OOKLA_WINDOWS_URL = "https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-win64.zip"
+OOKLA_LINUX_URL = "https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-linux-x86_64.tgz"
+USER_AGENT = "ScanWiFiJoshBen/0.3 (+local network dashboard)"
 MAX_CONFIG_BYTES = 262_144
 PROGRESS_CALLBACK = Callable[[int, str], None]
 CLIENT_CACHE_TTL = 300.0
@@ -311,15 +320,217 @@ async def _measure_upload(client: httpx.AsyncClient, server: SpeedTestServer) ->
     return round((total_bytes * 8) / (elapsed * 1_000_000), 2)
 
 
-async def run_speedtest(progress: PROGRESS_CALLBACK | None = None) -> SpeedTestResult:
-    """Measure latency, download and upload against the nearest Speedtest.net server."""
+def _cli_version(path: Path) -> str | None:
+    try:
+        proc = subprocess.run(
+            [str(path), "--version"],
+            capture_output=True,
+            text=True,
+            errors="ignore",
+            timeout=8,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    output = f"{proc.stdout}\n{proc.stderr}".strip()
+    lowered = output.lower()
+    if "speedtest by ookla" in lowered or ("ookla" in lowered and "speedtest-cli" not in lowered):
+        first_line = output.splitlines()[0].strip() if output else "Speedtest by Ookla"
+        return first_line[:120]
+    return None
+
+
+def find_ookla_cli(tools_dir: Path | None = None) -> tuple[Path, str] | None:
+    """Locate and validate an official Ookla Speedtest CLI executable."""
+    candidates: list[Path] = []
+    env_path = os.environ.get("SCANWIFI_OOKLA_PATH")
+    if env_path:
+        candidates.append(Path(env_path))
+    if tools_dir is not None:
+        candidates.extend(
+            [
+                tools_dir / "speedtest.exe",
+                tools_dir / "speedtest",
+                tools_dir / "ookla-speedtest",
+            ]
+        )
+    for command in ("speedtest.exe", "speedtest", "ookla-speedtest"):
+        found = shutil.which(command)
+        if found:
+            candidates.append(Path(found))
+    seen: set[str] = set()
+    for candidate in candidates:
+        key = str(candidate).lower()
+        if key in seen or not candidate.is_file():
+            continue
+        seen.add(key)
+        version = _cli_version(candidate)
+        if version:
+            return candidate, version
+    return None
+
+
+def _number(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_ookla_json(payload: dict[str, Any], version: str, duration: float) -> SpeedTestResult:
+    download_raw = payload.get("download")
+    upload_raw = payload.get("upload")
+    ping_raw = payload.get("ping")
+    server_raw = payload.get("server")
+    result_raw = payload.get("result")
+    download: dict[str, Any] = download_raw if isinstance(download_raw, dict) else {}
+    upload: dict[str, Any] = upload_raw if isinstance(upload_raw, dict) else {}
+    ping: dict[str, Any] = ping_raw if isinstance(ping_raw, dict) else {}
+    server: dict[str, Any] = server_raw if isinstance(server_raw, dict) else {}
+    result: dict[str, Any] = result_raw if isinstance(result_raw, dict) else {}
+
+    download_bps = _number(download.get("bandwidth"))
+    upload_bps = _number(upload.get("bandwidth"))
+    if download_bps is None or upload_bps is None:
+        raise SpeedTestError("El CLI oficial devolvio un JSON sin ancho de banda valido.")
+
+    download_bytes = _number(download.get("bytes")) or 0.0
+    upload_bytes = _number(upload.get("bytes")) or 0.0
+    data_used_mb = round((download_bytes + upload_bytes) / (1024 * 1024), 2)
+    loaded_latency = None
+    download_latency = download.get("latency")
+    if isinstance(download_latency, dict):
+        loaded_latency = _number(download_latency.get("iqm")) or _number(
+            download_latency.get("high")
+        )
+    elif download_latency is not None:
+        loaded_latency = _number(download_latency)
+
+    packet_loss = _number(payload.get("packetLoss"))
+    interface = payload.get("interface")
+    public_ip = None
+    if isinstance(interface, dict) and interface.get("externalIp"):
+        public_ip = str(interface["externalIp"])
+    return SpeedTestResult(
+        download_mbps=round((download_bps * 8) / 1_000_000, 2),
+        upload_mbps=round((upload_bps * 8) / 1_000_000, 2),
+        ping_ms=round(_number(ping.get("latency")) or 0.0, 2),
+        jitter_ms=round(_number(ping.get("jitter")) or 0.0, 2),
+        isp=str(payload.get("isp")) if payload.get("isp") else None,
+        server_name=str(server.get("name")) if server.get("name") else None,
+        server_id=str(server.get("id")) if server.get("id") else None,
+        public_ip=public_ip,
+        source="speedtest.net",
+        duration_seconds=duration,
+        engine="ookla-cli",
+        tool_version=version,
+        packet_loss_percent=packet_loss,
+        loaded_latency_ms=round(loaded_latency, 2) if loaded_latency is not None else None,
+        data_used_mb=data_used_mb or None,
+        result_url=str(result.get("url")) if result.get("url") else None,
+    )
+
+
+async def _run_ookla_cli(
+    progress: PROGRESS_CALLBACK | None,
+    tools_dir: Path | None,
+) -> SpeedTestResult | None:
+    found = find_ookla_cli(tools_dir)
+    if found is None:
+        return None
+    path, version = found
+    if progress is not None:
+        progress(12, f"Ejecutando Speedtest CLI oficial ({version})")
+    started = time.perf_counter()
+    args = [
+        str(path),
+        "--format=json",
+        "--accept-license",
+        "--accept-gdpr",
+        "--progress=no",
+    ]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            cwd=str(path.parent),
+        )
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=150)
+    except (TimeoutError, OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not stdout:
+        _ = stderr
+        return None
+    try:
+        payload = json.loads(stdout.decode("utf-8", errors="ignore"))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if progress is not None:
+        progress(92, "Resultado recibido del CLI oficial de Ookla")
+    return _parse_ookla_json(payload, version, round(time.perf_counter() - started, 2))
+
+
+async def install_ookla_cli(tools_dir: Path) -> tuple[Path, str]:
+    """Download the official Windows CLI from Ookla after explicit user consent."""
+    if platform.system().lower() != "windows":
+        raise SpeedTestError(
+            "La instalacion automatica del CLI de Ookla esta disponible solo en Windows x64. "
+            "En Linux/macOS instala el paquete oficial de Ookla."
+        )
+    tools_dir.mkdir(parents=True, exist_ok=True)
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(120.0, connect=15.0),
+        follow_redirects=True,
+        headers={"User-Agent": USER_AGENT},
+    ) as client:
+        response = await client.get(OOKLA_WINDOWS_URL)
+        response.raise_for_status()
+    content = response.content
+    if len(content) < 100_000 or len(content) > 30_000_000:
+        raise SpeedTestError("El paquete descargado de Ookla tiene un tamano inesperado.")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(content))
+    except zipfile.BadZipFile as exc:
+        raise SpeedTestError("El paquete descargado de Ookla no es un ZIP valido.") from exc
+    member = next(
+        (name for name in archive.namelist() if name.lower().endswith("speedtest.exe")),
+        None,
+    )
+    if member is None:
+        raise SpeedTestError("El paquete oficial no contiene speedtest.exe.")
+    target = tools_dir / "speedtest.exe"
+    target.write_bytes(archive.read(member))
+    version = _cli_version(target)
+    if version is None:
+        target.unlink(missing_ok=True)
+        raise SpeedTestError("El ejecutable descargado no se identifico como Ookla oficial.")
+    return target, version
+
+
+
+async def run_speedtest(
+    progress: PROGRESS_CALLBACK | None = None,
+    tools_dir: Path | None = None,
+) -> SpeedTestResult:
+    """Measure latency, download and upload using the best available engine."""
     started = time.perf_counter()
 
     def notify(percent: int, message: str) -> None:
         if progress is not None:
             progress(percent, message)
 
-    notify(5, "Obteniendo proveedor de Internet y servidores Speedtest")
+    notify(4, "Buscando el CLI oficial de Ookla")
+    cli_result = await _run_ookla_cli(progress, tools_dir)
+    if cli_result is not None:
+        notify(96, "Test oficial completado")
+        return cli_result
+
+    notify(5, "CLI oficial no disponible; usando motor nativo verificado")
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(20.0, connect=6.0),
         follow_redirects=True,
@@ -369,4 +580,5 @@ async def run_speedtest(progress: PROGRESS_CALLBACK | None = None) -> SpeedTestR
         public_ip=info.get("ip"),
         source="speedtest.net",
         duration_seconds=round(time.perf_counter() - started, 2),
+        engine="native-speedtest-http",
     )

@@ -48,10 +48,18 @@ Evalua puertos de alta senal con tiempos de espera cortos (`0.45s`):
 - **DNS inverso:** PTR del resolver local.
 - **HTTP/HTTPS:** `<title>` del panel web, filtrado contra etiquetas genericas.
 - **Sistema local:** hostname real del equipo que ejecuta el escaneo.
+- **Router/DHCP:** `HostName`/`FriendlyName` de TR-064 o Hitron; nunca se deduce de la IP.
+- **Nmap:** hostname PTR si el binario opcional esta instalado.
 
 `engine/naming.py` puntua cada candidato, elimina duplicados, descarta etiquetas genericas (`WPS Access Point`, `Unspecified`, `Iniciar sesion`, MAC, UUID) y conserva el nombre tecnico por separado del nombre visible.
 
+Si no existe evidencia, `display_name` queda vacio y la UI muestra **Nombre no expuesto**. No se genera `Dispositivo <IP>` ni `Router principal`.
+
 Los nombres que el usuario escribe en la ficha se guardan en `device_names` (independiente de `known_devices`) y tienen prioridad absoluta. Esto permite identificar con un nombre exacto a telefonos u otros equipos que no publican ningun nombre en la red.
+
+### Validacion fisica
+
+`PresenceManager` ofrece una alternativa cuando no hay nombre: apagar el Wi-Fi de un dispositivo y observar cual IP desaparece. El sondeo usa ICMP/TCP, no el cache ARP, para no mantener falsos positivos. La UI permite guardar el nombre exacto en ese momento.
 
 ## Sistema de puntuacion (Scoring)
 

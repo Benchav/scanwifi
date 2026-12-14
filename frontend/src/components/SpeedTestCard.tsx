@@ -93,6 +93,7 @@ export function SpeedTestCard({
             <span>
               <ArrowDown size={13} /> Servidor: {latest?.server_name ?? "selección automática"}
             </span>
+            <span>Motor: {latest?.engine ?? "nativo"}</span>
             <span>{latest ? formatDateTime(latest.tested_at) : "Sin mediciones"}</span>
           </div>
           <button type="button" className="btn btn--violet" onClick={onStart} disabled={disabled}>

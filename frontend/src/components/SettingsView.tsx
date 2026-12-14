@@ -1,35 +1,67 @@
 import {
+  Copy,
   Database,
   Download,
   FileJson,
   FileSpreadsheet,
   Globe2,
   Info,
+  KeyRound,
   Laptop,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   Terminal,
+  WifiOff,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import type { ScanReport } from "../types";
+import type { RouterClient, RouterStatus, ScanReport } from "../types";
 import { formatDateTime } from "../utils";
+import { RouterPanel } from "./RouterPanel";
+import { SpeedEnginePanel } from "./SpeedEnginePanel";
 
 interface SettingsViewProps {
   report: ScanReport | null;
+  routerStatus: RouterStatus | null;
   busyAction: string | null;
   onUpdateOui: () => void;
   onCreateBaseline: () => void;
+  onRefreshRouter: (force?: boolean) => Promise<RouterStatus | null>;
+  onConfigureRouter: (
+    username: string,
+    password: string,
+    provider?: string,
+    baseUrl?: string,
+  ) => Promise<RouterStatus | null>;
+  onImportRouterClients: (clients: RouterClient[]) => Promise<RouterStatus | null>;
+  onInstallOokla: (acceptLicense: boolean) => Promise<unknown>;
 }
 
 export function SettingsView({
   report,
+  routerStatus,
   busyAction,
   onUpdateOui,
   onCreateBaseline,
+  onRefreshRouter,
+  onConfigureRouter,
+  onImportRouterClients,
+  onInstallOokla,
 }: SettingsViewProps) {
   const [system, setSystem] = useState<Record<string, unknown> | null>(null);
+  const [strongPassword, setStrongPassword] = useState("");
+
+  const generatePassword = () => {
+    const symbols = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%*-_+";
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    setStrongPassword(Array.from(bytes, (byte) => symbols[byte % symbols.length]).join(""));
+  };
+
+  const copyPassword = async () => {
+    if (strongPassword) await navigator.clipboard.writeText(strongPassword);
+  };
 
   useEffect(() => {
     void api
@@ -37,6 +69,12 @@ export function SettingsView({
       .then(setSystem)
       .catch(() => setSystem(null));
   }, []);
+
+  useEffect(() => {
+    if (!routerStatus) {
+      void onRefreshRouter();
+    }
+  }, [onRefreshRouter, routerStatus]);
 
   return (
     <div className="view-stack">
@@ -108,6 +146,20 @@ export function SettingsView({
               <span>Último escaneo</span>
               <strong>{report ? formatDateTime(report.completed_at) : "—"}</strong>
             </div>
+            <div>
+              <span>Nmap</span>
+              <strong>{system?.nmap_available ? "Instalado" : "No instalado"}</strong>
+            </div>
+            <div>
+              <span>Npcap / Scapy</span>
+              <strong>
+                {system?.npcap_available
+                  ? "Npcap activo"
+                  : system?.scapy_available
+                    ? "Scapy sin Npcap"
+                    : "No instalado"}
+              </strong>
+            </div>
           </div>
           <div className="settings-note">
             <Info size={15} />
@@ -118,6 +170,85 @@ export function SettingsView({
           </div>
         </article>
       </div>
+
+      <div className="split-grid">
+        <RouterPanel
+          status={routerStatus}
+          busyAction={busyAction}
+          onRefresh={onRefreshRouter}
+          onConfigure={onConfigureRouter}
+          onImport={onImportRouterClients}
+        />
+        <SpeedEnginePanel busyAction={busyAction} onInstall={onInstallOokla} />
+      </div>
+
+      <article className="panel">
+        <div className="panel__header">
+          <div>
+            <span className="panel__eyebrow">Respuesta de seguridad</span>
+            <h3>Cambiar contraseña Wi-Fi y expulsar un equipo</h3>
+          </div>
+          <WifiOff size={18} />
+        </div>
+        <div className="method-list">
+          <div>
+            <span>1</span>
+            <p>Confirma el dispositivo desconocido con la ficha de evidencia y el modo presencia.</p>
+          </div>
+          <div>
+            <span>2</span>
+            <p>
+              Si el router lo permite, usa <strong>Bloquear en router</strong>. Es un bloqueo MAC y
+              puede ser evadido con MAC privada.
+            </p>
+          </div>
+          <div>
+            <span>3</span>
+            <p>
+              Para una expulsión real, entra al router y cambia la contraseña Wi-Fi por una
+              contraseña larga y única. Usa WPA3 o WPA2-AES y desactiva WPS.
+            </p>
+          </div>
+          <div>
+            <span>4</span>
+            <p>
+              Vuelve a conectar solo tus equipos conocidos, ejecuta otro escaneo y crea una nueva
+              línea base.
+            </p>
+          </div>
+        </div>
+        <div className="export-row">
+          <button type="button" className="btn btn--violet" onClick={generatePassword}>
+            <KeyRound size={16} /> Generar contraseña Wi-Fi segura
+          </button>
+          {routerStatus?.gateway_ip && (
+            <a
+              className="btn btn--primary"
+              href={`http://${routerStatus.gateway_ip}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Abrir panel del router
+            </a>
+          )}
+          <a className="btn btn--ghost" href={api.exportUrl("md")} download>
+            Exportar informe del incidente
+          </a>
+        </div>
+        {strongPassword && (
+          <div className="password-output">
+            <span className="mono">{strongPassword}</span>
+            <button type="button" className="icon-btn" onClick={() => void copyPassword()} aria-label="Copiar contraseña">
+              <Copy size={15} />
+            </button>
+          </div>
+        )}
+        <div className="panel__footnote">
+          Genera la contraseña, cámbiala en el panel del router y reconecta tus equipos. El panel no
+          cambia la contraseña ni expulsa dispositivos sin una API de router validada y confirmación
+          explícita.
+        </div>
+      </article>
 
       <div className="split-grid">
         <article className="panel">

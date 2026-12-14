@@ -43,7 +43,8 @@ Las pruebas automatizadas en `tests/` no dependen de hardware real ni acceso a l
 - `tests/test_pipeline_and_repo.py`: flujo completo de `ScanOrchestrator` con proveedores simulados, persistencia SQLite, ordenamientos y exportadores JSON/CSV/Markdown.
 - `tests/test_wifi_and_speedtest.py`: parseo `netsh` en espanol/ingles, bandas, senal, RSSI, BSSID y helpers de Speedtest.
 - `tests/test_naming.py`: normalizacion de nombres, filtro de etiquetas genericas, ranking de fuentes y alias manual.
-- `tests/test_web_api.py`: API FastAPI con base temporal, reconciliacion de confianza, linea base, nombres personalizados, historial de velocidad, exportacion y migracion de esquema legado.
+- `tests/test_router_and_cli.py`: parser TR-064, clientes Hitron, XML de Nmap y conversion del JSON oficial de Ookla.
+- `tests/test_web_api.py`: API FastAPI con base temporal, reconciliacion de confianza, linea base, nombres personalizados, clientes de router, presencia, historial de velocidad, exportacion y migracion de esquema legado.
 
 ## Convenciones del proyecto
 

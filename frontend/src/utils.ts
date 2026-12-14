@@ -53,12 +53,13 @@ export function formatKbps(value: number): string {
 }
 
 export function deviceName(device: DeviceProfile): string {
+  const alias = device.alias?.trim();
+  const usableAlias = alias && !/^dispositivo\s/i.test(alias) ? alias : null;
   return (
     device.display_name ||
-    device.alias ||
+    usableAlias ||
     device.hostname ||
-    [device.brand, device.model].filter(Boolean).join(" ") ||
-    `Dispositivo ${device.ip}`
+    "Nombre no expuesto"
   );
 }
 
@@ -74,7 +75,9 @@ export function nameSourceLabel(source: string | null | undefined): string {
     snmp: "SNMP",
     rdns: "DNS inverso",
     http: "Título web",
+    router: "Router / DHCP",
     gateway: "Puerta de enlace",
+    nmap: "Nmap",
   };
   return labels[source] ?? source;
 }
@@ -124,6 +127,16 @@ export function connectionSummary(device: DeviceProfile): string {
     const parts = [device.connection_type ?? "LAN"];
     if (device.band) parts.push(device.band);
     return parts.join(" · ");
+  }
+  if (device.router_interface) {
+    const parts = [
+      device.router_interface.toLowerCase().includes("802.11")
+        ? "Wi-Fi"
+        : device.router_interface,
+    ];
+    if (device.router_band || device.band) parts.push(device.router_band ?? device.band ?? "");
+    if (device.router_rssi !== null) parts.push(`${device.router_rssi} dBm`);
+    return parts.filter(Boolean).join(" · ");
   }
   if (device.band) return `${device.connection_type ?? "LAN"} · ${device.band}`;
   return `${device.connection_type ?? "LAN"} · banda no detectable`;

@@ -186,9 +186,10 @@ class ScanJobManager(_BaseJobManager):
 class SpeedTestJobManager(_BaseJobManager):
     """Runs Speedtest.net measurement jobs in the background."""
 
-    def __init__(self, db_path: Path, gate: OperationGate) -> None:
+    def __init__(self, db_path: Path, gate: OperationGate, tools_dir: Path | None = None) -> None:
         super().__init__("speedtest", gate)
         self.db_path = db_path
+        self.tools_dir = tools_dir or (db_path.parent / "tools")
         self.latest_result: SpeedTestResult | None = None
         self._load_latest()
 
@@ -225,7 +226,10 @@ class SpeedTestJobManager(_BaseJobManager):
                 job.progress = max(job.progress, min(99, percent))
                 job.message = message
 
-            result = await run_speedtest(progress=on_progress)
+            result = await run_speedtest(
+                progress=on_progress,
+                tools_dir=self.tools_dir,
+            )
             repo = self._repository()
             saved = await asyncio.to_thread(repo.save_speed_test, result)
             self.latest_result = saved

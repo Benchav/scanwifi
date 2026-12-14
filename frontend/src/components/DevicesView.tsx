@@ -8,9 +8,16 @@ interface DevicesViewProps {
   busyAction: string | null;
   onSelect: (identifier: string) => void;
   onCreateBaseline: () => void;
+  onOpenValidation: () => void;
 }
 
-export function DevicesView({ report, busyAction, onSelect, onCreateBaseline }: DevicesViewProps) {
+export function DevicesView({
+  report,
+  busyAction,
+  onSelect,
+  onCreateBaseline,
+  onOpenValidation,
+}: DevicesViewProps) {
   const devices = report?.devices ?? [];
   const unverified = devices.filter((device) => device.trust_status === "SIN VALIDAR").length;
   const unnamed = devices.filter((device) => {
@@ -46,6 +53,15 @@ export function DevicesView({ report, busyAction, onSelect, onCreateBaseline }: 
           );
         })}
         <div className="devices-summary__actions">
+          <button
+            type="button"
+            className="btn btn--violet"
+            onClick={onOpenValidation}
+            disabled={!report}
+          >
+            <Tag size={16} />
+            Validar por presencia
+          </button>
           <button
             type="button"
             className="btn btn--ghost"

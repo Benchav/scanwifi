@@ -4,6 +4,8 @@ import type {
   JobEvent,
   JobView,
   NetworkOverview,
+  RouterClient,
+  RouterStatus,
   ScanReport,
   ScanRunSummary,
   SpeedTestHistory,
@@ -30,6 +32,7 @@ export function useDashboard() {
     latest: null,
     history: [],
   });
+  const [routerStatus, setRouterStatus] = useState<RouterStatus | null>(null);
   const [traffic, setTraffic] = useState<TrafficSample | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -482,11 +485,108 @@ export function useDashboard() {
     }
   }, [pushToast]);
 
+  const refreshRouter = useCallback(
+    async (force = false) => {
+      try {
+        const status = await api.routerStatus(force);
+        setRouterStatus(status);
+        return status;
+      } catch (error) {
+        pushToast("error", "No se pudo consultar el router", getErrorMessage(error));
+        return null;
+      }
+    },
+    [pushToast],
+  );
+
+  const installOoklaCli = useCallback(
+    async (acceptLicense: boolean) => {
+      setBusyAction("ookla");
+      try {
+        const result = await api.installOoklaCli(acceptLicense);
+        pushToast("success", "CLI oficial de Ookla instalado", result.version);
+        return result;
+      } catch (error) {
+        pushToast("error", "No se pudo instalar el CLI de Ookla", getErrorMessage(error));
+        return null;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [pushToast],
+  );
+
+  const configureRouter = useCallback(
+    async (username: string, password: string, provider?: string, baseUrl?: string) => {
+      setBusyAction("router-config");
+      try {
+        const status = await api.configureRouter(username, password, provider, baseUrl);
+        setRouterStatus(status);
+        if (status.connected) {
+          pushToast(
+            "success",
+            "Router conectado",
+            `${status.clients.length} clientes reales obtenidos del router.`,
+          );
+          await refreshReport();
+        } else {
+          pushToast(
+            "info",
+            "Router detectado",
+            status.error ?? "El router no expuso la lista de clientes.",
+          );
+        }
+        return status;
+      } catch (error) {
+        pushToast("error", "No se pudo conectar al router", getErrorMessage(error));
+        return null;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [pushToast, refreshReport],
+  );
+
+  const blockRouter = useCallback(
+    async (identifier: string, mac: string) => {
+      setBusyAction(`router:${identifier}`);
+      try {
+        const response = await api.blockInRouter(mac);
+        pushToast("success", response.message);
+      } catch (error) {
+        pushToast("error", "El router no confirmó el bloqueo", getErrorMessage(error));
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [pushToast],
+  );
+
+  const importRouterClients = useCallback(
+    async (clients: RouterClient[]) => {
+      setBusyAction("router-import");
+      try {
+        const status = await api.importRouterClients(clients);
+        setRouterStatus(status);
+        pushToast("success", "Lista de router importada", `${clients.length} clientes cargados.`);
+        await refreshReport();
+        return status;
+      } catch (error) {
+        pushToast("error", "No se pudo importar la lista", getErrorMessage(error));
+        return null;
+      } finally {
+        setBusyAction(null);
+      }
+    },
+    [pushToast, refreshReport],
+  );
+
   return {
     network,
     report,
     scans,
     speedHistory,
+    routerStatus,
     traffic,
     loading,
     refreshing,
@@ -509,5 +609,10 @@ export function useDashboard() {
     refreshWifi,
     updateOui,
     openScan,
+    refreshRouter,
+    configureRouter,
+    blockRouter,
+    importRouterClients,
+    installOoklaCli,
   };
 }

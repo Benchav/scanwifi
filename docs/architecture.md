@@ -35,7 +35,8 @@ flowchart TD
 | `scanwifi.engine` | Reglas declarativas, motor de puntuacion, ranking de nombres y pipeline | `src/scanwifi/engine/classifier.py`, `naming.py`, `pipeline.py` |
 | `scanwifi.storage` | Persistencia de inventario autorizado, nombres personalizados, historial y speedtests | `src/scanwifi/storage/sqlite_repo.py` |
 | `scanwifi.output` | Tablas de consola y exportadores de reportes | `src/scanwifi/output/renderer.py`, `exporters.py` |
-| `scanwifi.web` | API FastAPI, trabajos en segundo plano, Wi-Fi, trafico y speedtest | `src/scanwifi/web/*.py` |
+| `scanwifi.web` | API FastAPI, trabajos en segundo plano, Wi-Fi, trafico, validacion por presencia y speedtest | `src/scanwifi/web/*.py` |
+| `scanwifi.router` | Deteccion de router, TR-064, Hitron/CHITA3.1 e importacion de clientes | `src/scanwifi/router/*.py` |
 | `scanwifi.cli` | Comandos de usuario y gestion de parametros | `src/scanwifi/cli/app.py` |
 | `frontend` | Panel React/TypeScript con Vite | `frontend/src/` |
 
@@ -75,3 +76,6 @@ El colector solo debe emitir objetos `Signal(ip=..., source=..., key=..., value=
 - `SpeedTestService` usa la configuracion y los servidores publicos de Speedtest.net. El primer request de latencia se descarta para no contaminar ping/jitter.
 - `WifiInfoService` consulta `netsh wlan` en Windows y `nmcli` en Linux, con cache TTL de 8 segundos.
 - `TrafficMonitor` calcula la tasa instantanea de la interfaz con `psutil.net_io_counters`.
+- `PresenceManager` ejecuta una sesion temporal de validacion fisica: sondea ICMP/TCP cada 2 segundos y registra apariciones/desapariciones. No usa el cache ARP para evitar falsos positivos.
+- `RouterManager` detecta capacidades del gateway. `Tr064Provider` usa el servicio Hosts; `HitronProvider` detecta CHITA/Hitron por la API local y solo muestra datos reales. La UI permite importar una tabla DHCP cuando el router no expone API.
+- `SpeedTestService` prefiere el CLI oficial de Ookla si esta instalado y valida su version. El binario se descarga desde la fuente oficial solo con consentimiento de licencia; el fallback nativo queda etiquetado como tal.

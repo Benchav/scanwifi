@@ -7,6 +7,7 @@ from scanwifi.engine.naming import (
     add_manual_candidate,
     clean_name,
     is_generic_name,
+    is_probable_generated_label,
     name_score,
     rank_name_candidates,
     select_display_name,
@@ -64,3 +65,10 @@ def test_rank_deduplicates_same_name_from_multiple_sources() -> None:
     ]
     ranked = rank_name_candidates(candidates)
     assert [item.value for item in ranked].count("ChavLau") == 1
+
+
+def test_legacy_generated_labels_are_detected() -> None:
+    assert is_probable_generated_label("Dispositivo 192.168.1.7")
+    assert is_probable_generated_label("Router principal")
+    assert not is_probable_generated_label("ChavLau")
+    assert not is_probable_generated_label("TV Sala")

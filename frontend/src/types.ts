@@ -39,6 +39,7 @@ export interface DeviceProfile {
   hostname: string | null;
   display_name: string | null;
   name_source: string | null;
+  name_confidence: ConfidenceLevel | null;
   alias: string | null;
   owner: string | null;
   os_family: string;
@@ -63,6 +64,12 @@ export interface DeviceProfile {
   link_speed_rx_mbps: number | null;
   link_speed_tx_mbps: number | null;
   signal_percent: number | null;
+  router_hostname: string | null;
+  router_interface: string | null;
+  router_band: string | null;
+  router_rssi: number | null;
+  router_active: boolean | null;
+  router_source: string | null;
 }
 
 export interface NetworkContext {
@@ -165,6 +172,12 @@ export interface SpeedTestResult {
   public_ip: string | null;
   source: string;
   duration_seconds: number;
+  engine: string;
+  tool_version: string | null;
+  packet_loss_percent: number | null;
+  loaded_latency_ms: number | null;
+  data_used_mb: number | null;
+  result_url: string | null;
 }
 
 export interface SpeedTestHistory {
@@ -217,4 +230,65 @@ export interface ToastMessage {
   kind: "success" | "error" | "info";
   title: string;
   message?: string;
+}
+
+export interface PresenceDevice {
+  ip: string;
+  mac: string | null;
+  display_name: string | null;
+  hostname: string | null;
+  category: string;
+  os_family: string;
+  online: boolean;
+  last_seen: string | null;
+  disappeared_at: string | null;
+  appeared_at: string | null;
+  events: string[];
+}
+
+export interface PresenceSession {
+  session_id: string;
+  active: boolean;
+  started_at: string;
+  expires_at: string;
+  interval_seconds: number;
+  reliability: string;
+  instruction: string;
+  devices: PresenceDevice[];
+}
+
+export interface RouterClient {
+  mac: string | null;
+  ip: string | null;
+  hostname: string | null;
+  active: boolean | null;
+  interface_type: string | null;
+  band: string | null;
+  rssi: number | null;
+  lease_seconds: number | null;
+  source: string;
+}
+
+export interface RouterStatus {
+  detected: boolean;
+  provider: string | null;
+  manufacturer: string | null;
+  model: string | null;
+  firmware: string | null;
+  gateway_ip: string | null;
+  supports_client_list: boolean;
+  supports_block: boolean;
+  supports_wifi_password: boolean;
+  connected: boolean;
+  error: string | null;
+  clients: RouterClient[];
+  checked_at: string;
+}
+
+export interface SpeedTestEngineStatus {
+  engine: string;
+  ookla_detected: boolean;
+  path: string | null;
+  version: string | null;
+  tools_dir: string;
 }

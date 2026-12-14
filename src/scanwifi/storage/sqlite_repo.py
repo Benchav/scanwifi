@@ -112,7 +112,13 @@ class SqliteTrustRepository:
                     server_id TEXT,
                     public_ip TEXT,
                     source TEXT NOT NULL,
-                    duration_seconds REAL NOT NULL
+                    duration_seconds REAL NOT NULL,
+                    engine TEXT NOT NULL DEFAULT 'native',
+                    tool_version TEXT,
+                    packet_loss_percent REAL,
+                    loaded_latency_ms REAL,
+                    data_used_mb REAL,
+                    result_url TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS device_names (
@@ -128,6 +134,12 @@ class SqliteTrustRepository:
             self._ensure_column(conn, "scan_runs", "suspicious_count", "INTEGER NOT NULL DEFAULT 0")
             self._ensure_column(conn, "scan_runs", "network_json", "TEXT")
             self._ensure_column(conn, "scan_runs", "report_json", "TEXT")
+            self._ensure_column(conn, "speed_tests", "engine", "TEXT NOT NULL DEFAULT 'native'")
+            self._ensure_column(conn, "speed_tests", "tool_version", "TEXT")
+            self._ensure_column(conn, "speed_tests", "packet_loss_percent", "REAL")
+            self._ensure_column(conn, "speed_tests", "loaded_latency_ms", "REAL")
+            self._ensure_column(conn, "speed_tests", "data_used_mb", "REAL")
+            self._ensure_column(conn, "speed_tests", "result_url", "TEXT")
 
     def _row_to_trust_record(self, row: sqlite3.Row) -> TrustRecord:
         cat_raw = row["expected_category"]
@@ -491,8 +503,10 @@ class SqliteTrustRepository:
                 """
                 INSERT INTO speed_tests (
                     tested_at, download_mbps, upload_mbps, ping_ms, jitter_ms,
-                    isp, server_name, server_id, public_ip, source, duration_seconds
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    isp, server_name, server_id, public_ip, source, duration_seconds,
+                    engine, tool_version, packet_loss_percent, loaded_latency_ms,
+                    data_used_mb, result_url
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     result.tested_at.isoformat(),
@@ -506,6 +520,12 @@ class SqliteTrustRepository:
                     result.public_ip,
                     result.source,
                     result.duration_seconds,
+                    result.engine,
+                    result.tool_version,
+                    result.packet_loss_percent,
+                    result.loaded_latency_ms,
+                    result.data_used_mb,
+                    result.result_url,
                 ),
             )
             result.id = int(cursor.lastrowid or 0)
@@ -526,6 +546,18 @@ class SqliteTrustRepository:
             public_ip=row["public_ip"],
             source=str(row["source"]),
             duration_seconds=float(row["duration_seconds"]),
+            engine=str(row["engine"] or "native"),
+            tool_version=row["tool_version"],
+            packet_loss_percent=float(row["packet_loss_percent"])
+            if row["packet_loss_percent"] is not None
+            else None,
+            loaded_latency_ms=float(row["loaded_latency_ms"])
+            if row["loaded_latency_ms"] is not None
+            else None,
+            data_used_mb=float(row["data_used_mb"])
+            if row["data_used_mb"] is not None
+            else None,
+            result_url=row["result_url"],
         )
 
     def list_speed_tests(self, limit: int = 50) -> list[SpeedTestResult]:

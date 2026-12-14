@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,8 +17,10 @@ from scanwifi.domain.models import (
     SpeedTestResult,
     TrustStatus,
 )
+from scanwifi.router import RouterClient
 from scanwifi.storage.sqlite_repo import SqliteTrustRepository
 from scanwifi.web.app import create_app
+from scanwifi.web.presence import PresenceSession
 from scanwifi.web.schemas import WifiStatus
 
 
@@ -96,6 +99,9 @@ def test_dashboard_api_trust_baseline_and_export(tmp_path: Path, monkeypatch) ->
             isp="Claro",
             server_name="Claro - Managua",
             public_ip="1.2.3.4",
+            engine="ookla-cli",
+            packet_loss_percent=0.0,
+            data_used_mb=12.5,
         )
     )
 
@@ -164,6 +170,8 @@ def test_dashboard_api_trust_baseline_and_export(tmp_path: Path, monkeypatch) ->
         history = client.get("/api/speedtest/history")
         assert history.status_code == 200
         assert history.json()["latest"]["download_mbps"] == 120.5
+        assert history.json()["latest"]["engine"] == "ookla-cli"
+        assert history.json()["latest"]["data_used_mb"] == 12.5
 
         exported = client.get("/api/export?format=json")
         assert exported.status_code == 200
@@ -221,3 +229,78 @@ def test_legacy_report_is_rebuilt_from_observations(tmp_path: Path) -> None:
     assert rebuilt.total_devices == 3
     assert len(rebuilt.devices) == 3
     assert rebuilt.network.interface_name == "Historico"
+
+
+def test_router_clients_merge_without_inventing_names(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("scanwifi.web.app.get_wifi_status", _fake_wifi)
+    db_path = tmp_path / "router-merge.db"
+    repository = SqliteTrustRepository(db_path)
+    repository.initialize()
+    repository.record_scan(_build_report())
+    app = create_app(db_path=db_path, static_dir=tmp_path / "no-static")
+    app.state.router_manager.import_clients(
+        [
+            RouterClient(
+                mac="AA:BB:CC:DD:EE:77",
+                ip="192.168.1.77",
+                hostname="TV Sala",
+                active=True,
+                interface_type="802.11",
+                band="5GHz",
+                rssi=-58,
+                source="tr064",
+            ),
+            RouterClient(
+                mac="AA:BB:CC:DD:EE:78",
+                ip="192.168.1.78",
+                hostname="",
+                active=False,
+                interface_type="Ethernet",
+                source="tr064",
+            ),
+        ]
+    )
+    with TestClient(app) as client:
+        latest = client.get("/api/scans/latest")
+        assert latest.status_code == 200
+        devices = {device["ip"]: device for device in latest.json()["devices"]}
+        assert "192.168.1.77" in devices
+        assert devices["192.168.1.77"]["display_name"] == "TV Sala"
+        assert devices["192.168.1.77"]["name_source"] == "router"
+        assert devices["192.168.1.77"]["router_rssi"] == -58
+        assert devices["192.168.1.78"]["display_name"] is None
+        assert "Dispositivo" not in (devices["192.168.1.78"]["display_name"] or "")
+
+
+async def test_presence_session_detects_disappearance() -> None:
+    device = DeviceProfile(
+        ip="192.168.1.77",
+        mac="AA:BB:CC:DD:EE:77",
+        display_name="TV Sala",
+        category=DeviceCategory.TV,
+        os_family=OSFamily.EMBEDDED,
+    )
+    online = True
+
+    async def probe(ip: str) -> bool:
+        del ip
+        return online
+
+    session = PresenceSession(
+        [device],
+        interval_seconds=0.01,
+        duration_seconds=2,
+        probe=probe,
+        reliability="test",
+    )
+    session.start()
+    await asyncio.sleep(0.05)
+    first = session.snapshot()
+    assert first.devices[0].online is True
+    online = False
+    await asyncio.sleep(0.05)
+    second = session.snapshot()
+    assert second.devices[0].online is False
+    assert second.devices[0].disappeared_at is not None
+    assert second.devices[0].events
+    await session.stop()

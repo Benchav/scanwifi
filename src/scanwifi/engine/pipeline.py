@@ -23,6 +23,7 @@ from scanwifi.discovery import HybridDiscoveryProvider, detect_network_context, 
 from scanwifi.discovery.active_sweep import _send_arp_windows_single
 from scanwifi.domain.interfaces import DiscoveryProvider, SignalCollector, TrustRepository
 from scanwifi.domain.models import (
+    ConfidenceLevel,
     DeviceCategory,
     DeviceProfile,
     HostCandidate,
@@ -33,7 +34,7 @@ from scanwifi.domain.models import (
     TrustStatus,
 )
 from scanwifi.engine.classifier import DeviceClassifier
-from scanwifi.engine.naming import add_manual_candidate
+from scanwifi.engine.naming import add_manual_candidate, is_probable_generated_label
 
 STATUS_ORDER = {
     TrustStatus.INTRUDER: 0,
@@ -89,7 +90,12 @@ def reconcile_profile_trust(
     if profile.mac:
         record = repository.get_by_mac(profile.mac)
         if record is not None:
-            profile.alias = profile.alias or record.alias
+            if (
+                not profile.alias
+                and record.alias
+                and not is_probable_generated_label(record.alias)
+            ):
+                profile.alias = record.alias
             profile.owner = record.owner
             if not record.trusted:
                 profile.trust_status = TrustStatus.INTRUDER
@@ -179,6 +185,7 @@ def apply_manual_alias(profile: DeviceProfile, repository: TrustRepository) -> N
     profile.alias = alias
     profile.display_name = alias
     profile.name_source = "manual"
+    profile.name_confidence = ConfidenceLevel.HIGH
     profile.name_candidates = add_manual_candidate(profile.name_candidates, alias)
 
 

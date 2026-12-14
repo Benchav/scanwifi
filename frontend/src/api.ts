@@ -3,9 +3,13 @@ import type {
   JobEvent,
   JobView,
   NetworkOverview,
+  PresenceSession,
+  RouterClient,
+  RouterStatus,
   ScanReport,
   ScanRequest,
   ScanRunSummary,
+  SpeedTestEngineStatus,
   SpeedTestHistory,
   TrafficSample,
   WifiStatus,
@@ -90,6 +94,48 @@ export const api = {
   speedTestHistory: (limit = 30) =>
     request<SpeedTestHistory>(`/speedtest/history?limit=${limit}`),
   latestSpeedTest: () => request<SpeedTestHistory["latest"]>("/speedtest/latest"),
+  speedTestEngine: () => request<SpeedTestEngineStatus>("/speedtest/engine"),
+  installOoklaCli: (acceptLicense: boolean) =>
+    request<{ ok: boolean; path: string; version: string; engine: string }>(
+      "/speedtest/install-cli",
+      {
+        method: "POST",
+        body: JSON.stringify({ accept_license: acceptLicense }),
+      },
+    ),
+  routerStatus: (refresh = false) =>
+    request<RouterStatus>(`/router${refresh ? "?refresh=true" : ""}`),
+  configureRouter: (username: string, password: string, provider?: string, baseUrl?: string) =>
+    request<RouterStatus>("/router/configure", {
+      method: "POST",
+      body: JSON.stringify({
+        username,
+        password,
+        provider: provider || null,
+        base_url: baseUrl || null,
+      }),
+    }),
+  refreshRouter: () => request<RouterStatus>("/router/refresh", { method: "POST" }),
+  importRouterClients: (clients: RouterClient[]) =>
+    request<RouterStatus>("/router/import", {
+      method: "POST",
+      body: JSON.stringify({ clients }),
+    }),
+  blockInRouter: (mac: string) =>
+    request<ActionResponse>("/router/block", {
+      method: "POST",
+      body: JSON.stringify({ mac }),
+    }),
+  startValidation: (duration = 180) =>
+    request<{ session: PresenceSession }>(`/validation/start?duration=${duration}`, {
+      method: "POST",
+    }),
+  validationState: (sessionId: string) =>
+    request<PresenceSession>(`/validation/${encodeURIComponent(sessionId)}`),
+  stopValidation: (sessionId: string) =>
+    request<PresenceSession>(`/validation/${encodeURIComponent(sessionId)}/stop`, {
+      method: "POST",
+    }),
   updateOui: () =>
     request<{ ok: boolean; prefixes: number; path: string }>("/oui/update", { method: "POST" }),
   system: () => request<Record<string, unknown>>("/system"),

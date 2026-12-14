@@ -34,6 +34,16 @@ En **Scan WiFi JoshBen**:
 
 El estado se recalcula contra el inventario actual cada vez que se consulta un reporte, incluidos los escaneos historicos.
 
+Si un dispositivo no expone nombre, el panel no inventa uno: muestra `Nombre no expuesto`, IP, MAC, fabricante, tipo, servicios, primera/ultima vez y, si el router lo permite, banda/RSSI. Para vincularlo con un equipo fisico se usa **Validar por presencia**: apagar el Wi-Fi del equipo y observar que IP desaparece.
+
+## Bloqueo y contrasena
+
+- **Marcar como bloqueado en el proyecto** solo afecta al inventario y las alertas.
+- **Bloquear en router** solo aparece si el proveedor expone una operacion validada.
+- **Cambiar contrasena Wi-Fi** es un flujo guiado; no se ejecuta silenciosamente.
+- El bloqueo MAC no es infalible frente a MAC privada. La contrasena Wi-Fi con WPA3/WPA2-AES, WPS desactivado y firmware actualizado es la medida recomendada.
+- Las credenciales del router se mantienen solo en memoria del backend local y no se guardan en SQLite.
+
 ## Esquema de base de datos SQLite
 
 `SqliteTrustRepository` mantiene cinco tablas en `data/scanwifi.db`:

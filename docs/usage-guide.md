@@ -25,6 +25,24 @@ Opciones:
 
 El panel permite escanear, ver evidencia, autorizar/bloquear dispositivos, crear linea base, consultar Wi-Fi, ejecutar Speedtest.net, ver historial y exportar reportes.
 
+### Panel: validar por presencia
+
+En `Dispositivos` pulsa **Validar por presencia**. El panel monitoriza ICMP/TCP cada 2 segundos. Apaga el Wi-Fi de un equipo desconocido, espera a que cambie a `Desaparecido`, selecciona su IP y guarda su nombre exacto. Esto vincula un dispositivo con una persona/equipo real aunque no publique nombre o use MAC privada.
+
+### Panel: router y seguridad
+
+En `Ajustes`:
+
+- Detecta el router con TR-064 o el adaptador Hitron/CHITA.
+- Introduce credenciales locales; se mantienen solo en memoria del backend.
+- Importa una lista JSON/CSV de clientes si el router no tiene API compatible.
+- Usa `Bloquear en router` solo cuando la API validada lo permite.
+- Para expulsar un dispositivo desconocido cuando no hay API, genera una contraseña Wi-Fi segura, cámbiala en el router, reconecta tus equipos y crea una nueva linea base.
+
+### Panel: motor de velocidad
+
+En `Ajustes → Motor Speedtest` puedes descargar el CLI oficial de Ookla para Windows x64 aceptando su licencia. El panel lo usa automáticamente y muestra motor, versión, servidor, pérdida de paquetes, latencia bajo carga y datos consumidos. Si no está disponible, usa el motor nativo y lo indica.
+
 ### `scanwifi scan`
 Ejecuta el descubrimiento completo y muestra la tabla ordenada en consola.
 

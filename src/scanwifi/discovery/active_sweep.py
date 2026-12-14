@@ -14,6 +14,7 @@ import struct
 
 from scanwifi.config import ScanConfig
 from scanwifi.discovery.arp_table import normalize_mac, read_arp_table
+from scanwifi.discovery.nmap_provider import nmap_available, nmap_sweep
 from scanwifi.domain.models import HostCandidate, NetworkContext
 
 TTL_PATTERN = re.compile(r"ttl[=:]\s*(\d+)", re.IGNORECASE)
@@ -259,6 +260,15 @@ class HybridDiscoveryProvider:
                     merged_macs.setdefault(ip, mac)
                     discovered_ips.add(ip)
 
+        nmap_hosts: dict[str, HostCandidate] = {}
+        if config.use_nmap_if_available and config.deep_sweep and nmap_available():
+            scanned = await asyncio.to_thread(nmap_sweep, context.subnet_cidr)
+            for host in scanned:
+                nmap_hosts[host.ip] = host
+                if host.mac:
+                    merged_macs.setdefault(host.ip, host.mac)
+                discovered_ips.add(host.ip)
+
         async def probe_ttl(ip: str) -> None:
             if ip == context.local_ip or ip in ttl_map:
                 return
@@ -289,13 +299,17 @@ class HybridDiscoveryProvider:
                 sources.append("os_arp")
             if ip in alive_l3:
                 sources.append("active_probe")
+            if ip in nmap_hosts:
+                sources.append("nmap")
             if is_local:
                 sources.append("local_interface")
 
+            nmap_host = nmap_hosts.get(ip)
             candidates.append(
                 HostCandidate(
                     ip=ip,
                     mac=resolved_mac,
+                    hostname=nmap_host.hostname if nmap_host is not None else None,
                     is_gateway=(ip == context.gateway_ip),
                     is_local_host=is_local,
                     ttl=ttl_map.get(ip),

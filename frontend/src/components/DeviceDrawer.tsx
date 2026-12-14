@@ -5,6 +5,7 @@ import {
   Cpu,
   Fingerprint,
   Network,
+  Router,
   ShieldCheck,
   ShieldQuestion,
   Tag,
@@ -12,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { DeviceProfile } from "../types";
+import type { DeviceProfile, RouterStatus } from "../types";
 import {
   categoryLabel,
   confidenceClass,
@@ -29,26 +30,33 @@ import { DeviceIcon } from "./DeviceTable";
 interface DeviceDrawerProps {
   device: DeviceProfile | null;
   busyAction: string | null;
+  routerStatus: RouterStatus | null;
   onClose: () => void;
   onAuthorize: (identifier: string, alias?: string) => void;
   onSaveAlias: (identifier: string, alias: string) => void;
   onBlock: (identifier: string) => void;
+  onBlockRouter: (identifier: string, mac: string) => void;
   onRemove: (identifier: string) => void;
 }
 
 export function DeviceDrawer({
   device,
   busyAction,
+  routerStatus,
   onClose,
   onAuthorize,
   onSaveAlias,
   onBlock,
+  onBlockRouter,
   onRemove,
 }: DeviceDrawerProps) {
   const [alias, setAlias] = useState("");
 
   useEffect(() => {
-    setAlias(device?.alias ?? device?.display_name ?? device?.hostname ?? "");
+    const currentAlias = device?.alias?.startsWith("Dispositivo ")
+      ? ""
+      : device?.alias;
+    setAlias(device?.display_name ?? currentAlias ?? device?.hostname ?? "");
   }, [device]);
 
   useEffect(() => {
@@ -100,7 +108,10 @@ export function DeviceDrawer({
           <div className="name-card__main">
             <span className="name-card__label">Nombre detectado</span>
             <strong>{device.display_name ?? "El dispositivo no expone su nombre"}</strong>
-            <em>{nameSourceLabel(device.name_source)}</em>
+            <em>
+              {nameSourceLabel(device.name_source)}
+              {device.name_confidence ? ` · confianza ${device.name_confidence}` : ""}
+            </em>
           </div>
           {device.hostname && (
             <div className="name-card__technical">
@@ -160,6 +171,46 @@ export function DeviceDrawer({
             <strong>{device.fingerprint_id ?? "No disponible"}</strong>
           </div>
         </div>
+
+        {(device.router_source || device.router_hostname || device.router_rssi !== null) && (
+          <div className="drawer__section router-evidence">
+            <div className="drawer__section-title">
+              <Router size={16} /> Datos reales del router
+            </div>
+            <div className="drawer__grid">
+              <div className="detail-item">
+                <span>Hostname DHCP</span>
+                <strong>{device.router_hostname ?? "No expuesto"}</strong>
+              </div>
+              <div className="detail-item">
+                <span>Interfaz</span>
+                <strong>{device.router_interface ?? "—"}</strong>
+              </div>
+              <div className="detail-item">
+                <span>Banda</span>
+                <strong>{device.router_band ?? "—"}</strong>
+              </div>
+              <div className="detail-item">
+                <span>Señal</span>
+                <strong>{device.router_rssi !== null ? `${device.router_rssi} dBm` : "—"}</strong>
+              </div>
+              <div className="detail-item">
+                <span>Estado en router</span>
+                <strong>
+                  {device.router_active === null
+                    ? "—"
+                    : device.router_active
+                      ? "Activo"
+                      : "Inactivo"}
+                </strong>
+              </div>
+              <div className="detail-item">
+                <span>Fuente</span>
+                <strong>{device.router_source ?? "—"}</strong>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="drawer__section">
           <div className="drawer__section-title">
@@ -283,6 +334,20 @@ export function DeviceDrawer({
             >
               <Ban size={16} /> {blocking ? "Bloqueando..." : "Bloquear"}
             </button>
+            {routerStatus?.supports_block && device.mac && (
+              <button
+                type="button"
+                className="btn btn--danger"
+                onClick={() => {
+                  if (window.confirm(`¿Bloquear ${device.mac} en el router?`)) {
+                    onBlockRouter(identifier, device.mac ?? "");
+                  }
+                }}
+                disabled={busy}
+              >
+                <Router size={16} /> Bloquear en router
+              </button>
+            )}
             <button
               type="button"
               className="btn btn--ghost"
@@ -302,6 +367,12 @@ export function DeviceDrawer({
             siempre que la MAC no cambie. Autorizar además fija el perfil esperado para detectar
             intrusos.
           </div>
+          {routerStatus && !routerStatus.supports_block && (
+            <p className="muted-text name-hint">
+              El bloqueo real no está disponible por API en este router. Para expulsar el equipo,
+              cambia la contraseña Wi-Fi o usa el panel del router.
+            </p>
+          )}
         </div>
       </aside>
     </div>

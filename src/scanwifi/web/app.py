@@ -63,6 +63,7 @@ from scanwifi.web.jobs import (
     OperationGate,
     ScanJobManager,
     SpeedTestJobManager,
+    VideoTestJobManager,
 )
 from scanwifi.web.name_resolution import probe_device_names
 from scanwifi.web.presence import PresenceManager
@@ -85,6 +86,8 @@ from scanwifi.web.schemas import (
     SpeedTestJobResponse,
     TrafficSample,
     TrustRequest,
+    VideoTestHistory,
+    VideoTestJobResponse,
     WifiCredentialsView,
     WifiStatus,
 )
@@ -590,6 +593,7 @@ def create_app(
         gate,
         tools_dir=app.state.tools_dir,
     )
+    app.state.video_jobs = VideoTestJobManager(resolved_db, gate)
     app.state.router_manager = RouterManager()
     app.state.presence_manager = PresenceManager()
     app.state.context_cache = NetworkContextCache()
@@ -599,6 +603,7 @@ def create_app(
     async def health() -> dict[str, Any]:
         scan_manager: ScanJobManager = app.state.scan_jobs
         speed_manager: SpeedTestJobManager = app.state.speed_jobs
+        video_manager: VideoTestJobManager = app.state.video_jobs
         return {
             "status": "ok",
             "version": __version__,
@@ -608,6 +613,7 @@ def create_app(
             "busy": gate.owner,
             "scans": len(scan_manager.jobs),
             "speedtests": len(speed_manager.jobs),
+            "video_tests": len(video_manager.jobs),
         }
 
     @app.get("/api/network", response_model=NetworkOverview)
@@ -1344,15 +1350,65 @@ def create_app(
             raise HTTPException(status_code=404, detail="Trabajo no encontrado.") from exc
         return job.view()
 
+    @app.post("/api/video-test", response_model=VideoTestJobResponse, status_code=202)
+    async def start_video_test() -> VideoTestJobResponse:
+        try:
+            job = await app.state.video_jobs.start()
+        except JobBusyError as exc:
+            raise _job_error(exc) from exc
+        return VideoTestJobResponse(job_id=job.job_id)
+
+    @app.get("/api/video-test/latest")
+    async def latest_video_test(request: Request) -> Any:
+        manager: VideoTestJobManager = request.app.state.video_jobs
+        repository = _repo(request)
+        latest = await asyncio.to_thread(repository.get_latest_video_test)
+        if latest is not None:
+            manager.latest_result = latest
+            return latest
+        return manager.latest_result
+
+    @app.get("/api/video-test/history", response_model=VideoTestHistory)
+    async def video_test_history(
+        request: Request,
+        limit: int = Query(30, ge=1, le=200),
+    ) -> VideoTestHistory:
+        repository = _repo(request)
+        history = await asyncio.to_thread(repository.list_video_tests, limit)
+        return VideoTestHistory(latest=history[0] if history else None, history=history)
+
+    @app.get("/api/video-test/{job_id}")
+    async def video_test_job(job_id: str) -> Any:
+        try:
+            return app.state.video_jobs.get_job(job_id).view()
+        except JobNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Trabajo no encontrado.") from exc
+
+    @app.get("/api/video-test/{job_id}/events")
+    async def video_test_events(job_id: str) -> Any:
+        return await _job_event_stream(app.state.video_jobs, job_id)
+
+    @app.post("/api/video-test/{job_id}/cancel")
+    async def cancel_video_test(job_id: str) -> Any:
+        try:
+            job = await app.state.video_jobs.cancel(job_id)
+        except JobNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="Trabajo no encontrado.") from exc
+        return job.view()
+
     @app.get("/api/jobs")
     async def jobs(request: Request) -> dict[str, Any]:
         scan_manager: ScanJobManager = request.app.state.scan_jobs
         speed_manager: SpeedTestJobManager = request.app.state.speed_jobs
+        video_manager: VideoTestJobManager = request.app.state.video_jobs
         return {
             "owner": gate.owner,
             "scans": [job.view().model_dump(mode="json") for job in scan_manager.list_jobs()[:10]],
             "speedtests": [
                 job.view().model_dump(mode="json") for job in speed_manager.list_jobs()[:10]
+            ],
+            "video_tests": [
+                job.view().model_dump(mode="json") for job in video_manager.list_jobs()[:10]
             ],
         }
 

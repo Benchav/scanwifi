@@ -32,6 +32,7 @@ Combina un motor Python asíncrono (ARP, ICMP, TCP, mDNS, SSDP/UPnP, WSD, NetBIO
 - **Acciones de seguridad:** bloqueo real en router cuando la API lo permite; guía y generación segura para cambiar la contraseña Wi-Fi.
 - **Precisión opcional:** Nmap y Npcap/Scapy se detectan y se usan si están instalados.
 - **Speedtest oficial:** CLI de Ookla para Windows con descarga autorizada desde la fuente oficial; fallback nativo identificado.
+- **Prueba de calidad de video:** mide descarga sostenida, peor ventana de 1 s, latencia bajo carga, jitter, subida y estado Wi-Fi para estimar hasta qué calidad de streaming puede soportar la red, con escalera de 360p a 4K HDR premium, animación interactiva de sondeo de calidad, indicador de videollamada, advertencias y historial.
 - Nombre personalizado persistente por MAC/identidad para equipos que no publican su nombre, independiente de la autorización.
 - Confianza ponderada con evidencia auditable para cada clasificación.
 - Detección de MAC aleatoria/privada, conflictos y dispositivos nuevos.
@@ -43,6 +44,7 @@ Combina un motor Python asíncrono (ARP, ICMP, TCP, mDNS, SSDP/UPnP, WSD, NetBIO
 - **Dispositivos**: búsqueda, filtros, ordenación, ficha técnica, diagnóstico de nombres, evidencia, puertos, servicios, vinculación de identidades y acciones de confianza.
 - **Wi-Fi**: conexión actual, SSID, BSSID, banda, canal, RSSI, seguridad, velocidad de enlace, redes cercanas, ocupación de canales, contraseña bajo demanda y código QR para conectar.
 - **Velocidad**: Speedtest.net con bajada, subida, ping, jitter, proveedor, servidor e historial.
+- **Video**: prueba de capacidad sostenida para streaming, escalera de calidad soportada, diagnóstico Wi-Fi, recomendaciones e historial.
 - **Historial**: escaneos anteriores y evolución de la velocidad.
 - **Ajustes**: línea base, catálogo OUI, exportaciones y diagnóstico.
 
@@ -203,6 +205,7 @@ La API se sirve en `http://127.0.0.1:8765/api` y la documentación interactiva e
 | Router | `GET /api/router`, `POST /api/router/configure`, `POST /api/router/refresh`, `POST /api/router/import`, `POST /api/router/block`, `POST /api/router/unblock` |
 | Inventario | `POST /api/baseline` |
 | Velocidad | `POST /api/speedtest`, `GET /api/speedtest/{id}`, `GET /api/speedtest/{id}/events`, `GET /api/speedtest/latest`, `GET /api/speedtest/history`, `GET /api/speedtest/engine`, `POST /api/speedtest/install-cli` |
+| Video | `POST /api/video-test`, `GET /api/video-test/{id}`, `GET /api/video-test/{id}/events`, `POST /api/video-test/{id}/cancel`, `GET /api/video-test/latest`, `GET /api/video-test/history` |
 | Exportación | `GET /api/export?format=csv\|json\|md` |
 | Catálogo | `POST /api/oui/update` |
 
@@ -219,6 +222,20 @@ El progreso del escaneo se transmite por Server-Sent Events (SSE) y el frontend 
 - Se guarda historial en SQLite y se muestra en la gráfica.
 - No se inventa una velocidad por dispositivo: eso requiere router/AP o agentes instalados.
 
+## Prueba de calidad de video
+
+La vista **Video** ejecuta una prueba real contra un servidor Speedtest cercano usando tráfico HTTP:
+
+- Latencia en reposo y percentil 95, jitter.
+- Descarga sostenida con 4 flujos y muestreo por segundo para calcular velocidad sostenida, pico y peor ventana.
+- Latencia bajo carga durante la descarga para detectar bufferbloat/congestión.
+- Subida sostenida para videollamadas y transmisión en vivo.
+- Estado Wi-Fi: SSID, banda, canal, señal, RSSI, enlace y redes interferentes.
+
+Con eso evalúa una escalera conservadora: SD 360p, SD 480p, HD 720p, Full HD 1080p, Full HD alta tasa, QHD 1440p, 4K UHD, 4K HDR y 4K HDR premium. Cada nivel indica **Soportado con margen**, **Soportado**, **Al límite** o **No soportado** según velocidad sostenida y peor ventana. También calcula estabilidad 0–100, confianza y calidad para videollamada.
+
+La prueba consume datos reales (se muestra `data_used_mb`), puede cancelarse y no inventa pérdida de paquetes. La calidad máxima es una estimación técnica, no una certificación de Netflix/YouTube: depende también del CDN, códec, DRM, plan y dispositivo.
+
 ## Precisión y límites reales
 
 El motor mejora la detección con ARP/NDP, ICMP/TCP, mDNS/SSDP/WSD, DHCP y router, pero hay límites físicos:
@@ -227,7 +244,8 @@ El motor mejora la detección con ARP/NDP, ICMP/TCP, mDNS/SSDP/WSD, DHCP y route
 - Dispositivos apagados, suspendidos o en una VLAN distinta pueden no aparecer.
 - La banda por dispositivo remoto solo se conoce si el router la expone; el PC no puede verla por sí solo.
 - iPhone/Android pueden usar MAC privada rotatoria y ocultar el nombre.
-- El test de velocidad mide Internet desde este equipo, no el consumo individual de cada dispositivo.
+- El test de velocidad y la prueba de video miden Internet desde este equipo, no el consumo individual de cada dispositivo.
+- La prueba de video mide la capacidad sostenida en ese momento; otros equipos, habitaciones o la congestión del CDN pueden dar resultados distintos.
 - Algunos firewalls bloquean ICMP/NetBIOS; el escaneo profundo activa más rutas de detección.
 - El bloqueo MAC puede ser evadido con MAC privada; cambiar la contraseña Wi-Fi es más fuerte.
 - Nmap/Npcap y el CLI oficial de Ookla son opcionales/descargables y no se instalan silenciosamente.

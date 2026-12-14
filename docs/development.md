@@ -48,6 +48,7 @@ Las pruebas automatizadas en `tests/` no dependen de hardware real ni acceso a l
 - `tests/test_name_diagnostics.py`: diagnostico por protocolo, respuestas genericas descartadas y conservacion de alias manuales.
 - `tests/test_router_and_cli.py`: parser Hitron `Hosts_List`/`Client_List`, login compatible con la API local, lectura combinada de clientes, bloqueo/desbloqueo por Access Control y Pause/Resume con CSRF y verificacion por relectura.
 - `tests/test_wifi_and_speedtest.py`: parseo de `netsh wlan show profile ... key=clear` en espanol/ingles, lectura local de credenciales y generacion/escape de payload QR Wi-Fi.
+- `tests/test_video_quality.py`: metricas de throughput, escalera de calidad, estabilidad, videollamada, avisos Wi-Fi, persistencia SQLite y API de trabajos de video.
 
 ## Convenciones del proyecto
 

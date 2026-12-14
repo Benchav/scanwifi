@@ -13,6 +13,7 @@ import type {
   SpeedTestEngineStatus,
   SpeedTestHistory,
   TrafficSample,
+  VideoTestHistory,
   WifiCredentials,
   WifiStatus,
 } from "./types";
@@ -111,6 +112,17 @@ export const api = {
     request<JobView>(`/speedtest/${encodeURIComponent(jobId)}`),
   cancelSpeedTest: (jobId: string) =>
     request<JobView>(`/speedtest/${encodeURIComponent(jobId)}/cancel`, { method: "POST" }),
+  startVideoTest: () =>
+    request<{ job_id: string }>("/video-test", { method: "POST" }),
+  videoTestJob: (jobId: string) =>
+    request<JobView>(`/video-test/${encodeURIComponent(jobId)}`),
+  cancelVideoTest: (jobId: string) =>
+    request<JobView>(`/video-test/${encodeURIComponent(jobId)}/cancel`, {
+      method: "POST",
+    }),
+  videoTestHistory: (limit = 30) =>
+    request<VideoTestHistory>(`/video-test/history?limit=${limit}`),
+  latestVideoTest: () => request<VideoTestHistory["latest"]>("/video-test/latest"),
   speedTestHistory: (limit = 30) =>
     request<SpeedTestHistory>(`/speedtest/history?limit=${limit}`),
   latestSpeedTest: () => request<SpeedTestHistory["latest"]>("/speedtest/latest"),
@@ -169,7 +181,7 @@ export const api = {
 
 export function subscribeToJob(
   jobId: string,
-  kind: "scan" | "speedtest",
+  kind: "scan" | "speedtest" | "video-test",
   onEvent: (event: JobEvent) => void,
   onError: (message: string) => void,
 ): () => void {

@@ -19,6 +19,10 @@ const PAGE_COPY: Record<ViewKey, { title: string; subtitle: string }> = {
     title: "Rendimiento de Internet",
     subtitle: "Test de bajada, subida, latencia y estabilidad contra Speedtest.net.",
   },
+  video: {
+    title: "Calidad de video",
+    subtitle: "Capacidad sostenida de la red para streaming, videollamadas y video en vivo.",
+  },
   historial: {
     title: "Historial de auditoría",
     subtitle: "Escaneos anteriores y evolución de la velocidad de tu conexión.",

@@ -8,7 +8,14 @@ export type TrustStatus =
 
 export type ConfidenceLevel = "Alta" | "Media" | "Baja";
 export type JobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
-export type ViewKey = "resumen" | "dispositivos" | "wifi" | "velocidad" | "historial" | "ajustes";
+export type ViewKey =
+  | "resumen"
+  | "dispositivos"
+  | "wifi"
+  | "velocidad"
+  | "video"
+  | "historial"
+  | "ajustes";
 export type DeviceFilter =
   | "todos"
   | "autorizados"
@@ -218,6 +225,65 @@ export interface SpeedTestResult {
 export interface SpeedTestHistory {
   latest: SpeedTestResult | null;
   history: SpeedTestResult[];
+}
+
+export type VideoTierStatus =
+  | "supported_with_margin"
+  | "supported"
+  | "borderline"
+  | "unsupported";
+
+export interface VideoQualityTier {
+  quality_key: string;
+  label: string;
+  resolution: string;
+  reference_bitrate_mbps: number;
+  required_mbps: number;
+  status: VideoTierStatus;
+  headroom_mbps: number;
+  detail: string;
+}
+
+export interface VideoQualityResult {
+  id: number | null;
+  tested_at: string;
+  engine: string;
+  server_name: string | null;
+  server_id: string | null;
+  isp: string | null;
+  public_ip: string | null;
+  sustained_download_mbps: number;
+  peak_download_mbps: number;
+  p10_download_mbps: number;
+  sustained_upload_mbps: number | null;
+  latency_idle_ms: number;
+  latency_p95_ms: number;
+  jitter_ms: number;
+  loaded_latency_ms: number | null;
+  latency_increase_ms: number | null;
+  stability_score: number;
+  confidence: ConfidenceLevel;
+  max_quality: string;
+  max_quality_key: string;
+  video_call_quality: string;
+  data_used_mb: number;
+  duration_seconds: number;
+  wifi_ssid: string | null;
+  wifi_band: string | null;
+  wifi_channel: number | null;
+  wifi_signal_percent: number | null;
+  wifi_rssi: number | null;
+  wifi_link_rx_mbps: number | null;
+  wifi_radio_type: string | null;
+  warnings: string[];
+  recommendations: string[];
+  tiers: VideoQualityTier[];
+  details: Record<string, unknown>;
+}
+
+export interface VideoTestHistory {
+  latest: VideoQualityResult | null;
+  history: VideoQualityResult[];
 }
 
 export interface JobView {

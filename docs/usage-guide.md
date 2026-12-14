@@ -66,6 +66,17 @@ En la ficha de un dispositivo:
 
 Nota: el bloqueo por MAC puede evadirse si el dispositivo rota su MAC privada. En ese caso aparecerá como `NO RECONOCIDO` y habrá que bloquear la nueva MAC o vincularla a la identidad correspondiente.
 
+### Panel: calidad de video
+
+En `Video`:
+
+- Pulsa **Iniciar prueba de video**. La prueba dura aproximadamente 13–15 segundos y consume datos reales (en conexiones rápidas puede transferir cientos de MB).
+- Mide latencia en reposo, descarga sostenida con 4 flujos, la peor ventana de 1 segundo, latencia bajo carga, subida sostenida y estado Wi-Fi.
+- Mientras mide, muestra una animación interactiva con medidor de Mbps en vivo y niveles 360p, 480p, 720p, 1080p, 2K y 4K iluminándose secuencialmente. Es una secuencia visual de sondeo; el resultado real se calcula al finalizar.
+- Muestra la **calidad máxima recomendada** y una escalera de 360p a 4K HDR premium con estado `Soportado con margen`, `Soportado`, `Al límite` o `No soportado`.
+- Incluye estabilidad 0–100, confianza del resultado, indicador para videollamada/video en vivo, alertas, recomendaciones e historial.
+- El resultado es una estimación técnica basada en tráfico HTTP real; no es una certificación de un servicio de streaming concreto. La pérdida de paquetes no se reporta si no se mide con una fuente real.
+
 ### Panel: motor de velocidad
 
 En `Ajustes → Motor Speedtest` puedes descargar el CLI oficial de Ookla para Windows x64 aceptando su licencia. El panel lo usa automáticamente y muestra motor, versión, servidor, pérdida de paquetes, latencia bajo carga y datos consumidos. Si no está disponible, usa el motor nativo y lo indica.

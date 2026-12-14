@@ -24,6 +24,9 @@ from scanwifi.domain.models import (
     SortField,
     TrustRecord,
     TrustStatus,
+    VideoQualityResult,
+    VideoQualityTier,
+    VideoTierStatus,
 )
 
 __all__ = [
@@ -48,4 +51,7 @@ __all__ = [
     "TrustRecord",
     "TrustRepository",
     "TrustStatus",
+    "VideoQualityResult",
+    "VideoQualityTier",
+    "VideoTierStatus",
 ]

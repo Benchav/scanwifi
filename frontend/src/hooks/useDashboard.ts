@@ -12,6 +12,7 @@ import type {
   SpeedTestHistory,
   ToastMessage,
   TrafficSample,
+  VideoTestHistory,
 } from "../types";
 import { errorMessage as getErrorMessage } from "../utils";
 
@@ -33,6 +34,10 @@ export function useDashboard() {
     latest: null,
     history: [],
   });
+  const [videoHistory, setVideoHistory] = useState<VideoTestHistory>({
+    latest: null,
+    history: [],
+  });
   const [routerStatus, setRouterStatus] = useState<RouterStatus | null>(null);
   const [identities, setIdentities] = useState<IdentitySummary[]>([]);
   const [traffic, setTraffic] = useState<TrafficSample | null>(null);
@@ -42,13 +47,17 @@ export function useDashboard() {
   const [scanProgress, setScanProgress] = useState<JobProgress>(IDLE_PROGRESS);
   const [speedJob, setSpeedJob] = useState<JobView | null>(null);
   const [speedProgress, setSpeedProgress] = useState<JobProgress>(IDLE_PROGRESS);
+  const [videoJob, setVideoJob] = useState<JobView | null>(null);
+  const [videoProgress, setVideoProgress] = useState<JobProgress>(IDLE_PROGRESS);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastCounter = useRef(0);
   const scanFinishedRef = useRef(false);
   const speedFinishedRef = useRef(false);
+  const videoFinishedRef = useRef(false);
   const scanCleanupRef = useRef<(() => void) | null>(null);
   const speedCleanupRef = useRef<(() => void) | null>(null);
+  const videoCleanupRef = useRef<(() => void) | null>(null);
 
   const cleanupScanJob = useCallback(() => {
     scanCleanupRef.current?.();
@@ -60,10 +69,16 @@ export function useDashboard() {
     speedCleanupRef.current = null;
   }, []);
 
+  const cleanupVideoJob = useCallback(() => {
+    videoCleanupRef.current?.();
+    videoCleanupRef.current = null;
+  }, []);
+
   useEffect(
     () => () => {
       scanCleanupRef.current?.();
       speedCleanupRef.current?.();
+      videoCleanupRef.current?.();
     },
     [],
   );
@@ -107,6 +122,12 @@ export function useDashboard() {
     return history;
   }, []);
 
+  const refreshVideoHistory = useCallback(async () => {
+    const history = await api.videoTestHistory(30);
+    setVideoHistory(history);
+    return history;
+  }, []);
+
   const refreshNetwork = useCallback(async () => {
     const value = await api.network();
     setNetwork(value);
@@ -128,6 +149,7 @@ export function useDashboard() {
           refreshReport(),
           refreshScans(),
           refreshSpeedHistory(),
+          refreshVideoHistory(),
           refreshIdentities(),
         ]);
         const rejected = results.find((item) => item.status === "rejected");
@@ -146,6 +168,7 @@ export function useDashboard() {
       refreshReport,
       refreshScans,
       refreshSpeedHistory,
+      refreshVideoHistory,
     ],
   );
 
@@ -203,43 +226,85 @@ export function useDashboard() {
     }
   }, [cleanupSpeedJob, pushToast, refreshNetwork, refreshSpeedHistory]);
 
+  const finishVideoTest = useCallback(async () => {
+    cleanupVideoJob();
+    if (videoFinishedRef.current) return;
+    videoFinishedRef.current = true;
+    try {
+      const [history] = await Promise.all([refreshVideoHistory(), refreshNetwork()]);
+      const latest = history.latest;
+      pushToast(
+        "success",
+        "Prueba de calidad de video completada",
+        latest
+          ? `${latest.max_quality} · ${latest.sustained_download_mbps.toFixed(1)} Mbps sostenidos`
+          : undefined,
+      );
+    } catch (error) {
+      pushToast("error", "Prueba de video finalizada con avisos", getErrorMessage(error));
+    }
+  }, [cleanupVideoJob, pushToast, refreshNetwork, refreshVideoHistory]);
+
   const pollJob = useCallback(
-    async (jobId: string, kind: "scan" | "speedtest") => {
+    async (jobId: string, kind: "scan" | "speedtest" | "video-test") => {
       try {
-        const job = kind === "scan" ? await api.scanJob(jobId) : await api.speedTestJob(jobId);
+        const job =
+          kind === "scan"
+            ? await api.scanJob(jobId)
+            : kind === "speedtest"
+              ? await api.speedTestJob(jobId)
+              : await api.videoTestJob(jobId);
         if (kind === "scan") {
           setScanJob(job);
           setScanProgress({ status: job.status, progress: job.progress, message: job.message });
-        } else {
+        } else if (kind === "speedtest") {
           setSpeedJob(job);
           setSpeedProgress({ status: job.status, progress: job.progress, message: job.message });
+        } else {
+          setVideoJob(job);
+          setVideoProgress({ status: job.status, progress: job.progress, message: job.message });
         }
         if (job.status === "completed") {
           if (kind === "scan") await finishScan();
-          else await finishSpeedTest();
+          else if (kind === "speedtest") await finishSpeedTest();
+          else await finishVideoTest();
         } else if (job.status === "failed") {
           if (kind === "scan") {
             scanFinishedRef.current = true;
             cleanupScanJob();
-          } else {
+          } else if (kind === "speedtest") {
             speedFinishedRef.current = true;
             cleanupSpeedJob();
+          } else {
+            videoFinishedRef.current = true;
+            cleanupVideoJob();
           }
           pushToast("error", job.message, job.error ?? undefined);
         } else if (job.status === "cancelled") {
           if (kind === "scan") {
             scanFinishedRef.current = true;
             cleanupScanJob();
-          } else {
+          } else if (kind === "speedtest") {
             speedFinishedRef.current = true;
             cleanupSpeedJob();
+          } else {
+            videoFinishedRef.current = true;
+            cleanupVideoJob();
           }
         }
       } catch (error) {
         pushToast("error", "No se pudo consultar el trabajo", getErrorMessage(error));
       }
     },
-    [cleanupScanJob, cleanupSpeedJob, finishScan, finishSpeedTest, pushToast],
+    [
+      cleanupScanJob,
+      cleanupSpeedJob,
+      cleanupVideoJob,
+      finishScan,
+      finishSpeedTest,
+      finishVideoTest,
+      pushToast,
+    ],
   );
 
   const startScan = useCallback(
@@ -248,7 +313,9 @@ export function useDashboard() {
         scanProgress.status === "running" ||
         scanProgress.status === "queued" ||
         speedProgress.status === "running" ||
-        speedProgress.status === "queued"
+        speedProgress.status === "queued" ||
+        videoProgress.status === "running" ||
+        videoProgress.status === "queued"
       ) {
         return;
       }
@@ -314,7 +381,15 @@ export function useDashboard() {
         pushToast("error", "No se pudo iniciar el escaneo", message);
       }
     },
-    [cleanupScanJob, finishScan, pollJob, pushToast, scanProgress.status, speedProgress.status],
+    [
+      cleanupScanJob,
+      finishScan,
+      pollJob,
+      pushToast,
+      scanProgress.status,
+      speedProgress.status,
+      videoProgress.status,
+    ],
   );
 
   const startSpeedTest = useCallback(async () => {
@@ -322,7 +397,9 @@ export function useDashboard() {
       scanProgress.status === "running" ||
       scanProgress.status === "queued" ||
       speedProgress.status === "running" ||
-      speedProgress.status === "queued"
+      speedProgress.status === "queued" ||
+      videoProgress.status === "running" ||
+      videoProgress.status === "queued"
     ) {
       return;
     }
@@ -394,6 +471,93 @@ export function useDashboard() {
     pushToast,
     scanProgress.status,
     speedProgress.status,
+    videoProgress.status,
+  ]);
+
+  const startVideoTest = useCallback(async () => {
+    if (
+      scanProgress.status === "running" ||
+      scanProgress.status === "queued" ||
+      speedProgress.status === "running" ||
+      speedProgress.status === "queued" ||
+      videoProgress.status === "running" ||
+      videoProgress.status === "queued"
+    ) {
+      return;
+    }
+    cleanupVideoJob();
+    videoFinishedRef.current = false;
+    setVideoProgress({
+      status: "queued",
+      progress: 0,
+      message: "Iniciando prueba de calidad de video...",
+    });
+    try {
+      const { job_id } = await api.startVideoTest();
+      const initial: JobView = {
+        job_id,
+        kind: "video-test",
+        status: "queued",
+        progress: 0,
+        message: "En cola",
+        error: null,
+        started_at: null,
+        completed_at: null,
+      };
+      setVideoJob(initial);
+      let lastEventAt = Date.now();
+      const unsubscribe = subscribeToJob(
+        job_id,
+        "video-test",
+        (event: JobEvent) => {
+          lastEventAt = Date.now();
+          setVideoProgress({
+            status: event.status,
+            progress: event.progress,
+            message: event.message,
+          });
+          if (event.status === "completed") {
+            void finishVideoTest();
+          } else if (event.status === "failed" || event.status === "cancelled") {
+            videoFinishedRef.current = true;
+            cleanupVideoJob();
+            if (event.status === "failed") {
+              pushToast("error", event.message, event.error ?? undefined);
+            }
+          }
+        },
+        () => {
+          // Polling fallback below.
+        },
+      );
+      let timer = 0;
+      videoCleanupRef.current = () => {
+        unsubscribe();
+        if (timer) window.clearInterval(timer);
+      };
+      timer = window.setInterval(() => {
+        if (videoFinishedRef.current) {
+          window.clearInterval(timer);
+          return;
+        }
+        if (Date.now() - lastEventAt > 2500) {
+          void pollJob(job_id, "video-test");
+        }
+      }, 3000);
+      window.setTimeout(() => window.clearInterval(timer), 5 * 60_000);
+    } catch (error) {
+      const message = getErrorMessage(error);
+      setVideoProgress({ status: "failed", progress: 0, message });
+      pushToast("error", "No se pudo iniciar la prueba de video", message);
+    }
+  }, [
+    cleanupVideoJob,
+    finishVideoTest,
+    pollJob,
+    pushToast,
+    scanProgress.status,
+    speedProgress.status,
+    videoProgress.status,
   ]);
 
   const cancelScan = useCallback(async () => {
@@ -415,6 +579,16 @@ export function useDashboard() {
       pushToast("error", "No se pudo cancelar el test", getErrorMessage(error));
     }
   }, [pushToast, speedJob]);
+
+  const cancelVideoTest = useCallback(async () => {
+    if (!videoJob) return;
+    try {
+      await api.cancelVideoTest(videoJob.job_id);
+      pushToast("info", "Prueba de video cancelada");
+    } catch (error) {
+      pushToast("error", "No se pudo cancelar la prueba de video", getErrorMessage(error));
+    }
+  }, [pushToast, videoJob]);
 
   const applyReportAction = useCallback(
     async (action: string, actionFn: () => Promise<{ message: string; report: ScanReport | null }>) => {
@@ -633,6 +807,7 @@ export function useDashboard() {
     report,
     scans,
     speedHistory,
+    videoHistory,
     routerStatus,
     identities,
     traffic,
@@ -640,6 +815,7 @@ export function useDashboard() {
     refreshing,
     scanProgress,
     speedProgress,
+    videoProgress,
     busyAction,
     toasts,
     pushToast,
@@ -649,6 +825,8 @@ export function useDashboard() {
     cancelScan,
     startSpeedTest,
     cancelSpeedTest,
+    startVideoTest,
+    cancelVideoTest,
     authorizeDevice,
     saveDeviceAlias,
     resolveDeviceName,

@@ -14,6 +14,7 @@ import { ToastHost } from "./components/ToastHost";
 import { Topbar } from "./components/Topbar";
 import { TrafficCard } from "./components/TrafficCard";
 import { ValidationPanel } from "./components/ValidationPanel";
+import { VideoQualityView } from "./components/VideoQualityView";
 import { WifiView } from "./components/WifiView";
 import { useDashboard } from "./hooks/useDashboard";
 import type { SpeedTestHistory, ViewKey } from "./types";
@@ -224,7 +225,9 @@ export default function App() {
     dashboard.scanProgress.status === "running" || dashboard.scanProgress.status === "queued";
   const speedRunning =
     dashboard.speedProgress.status === "running" || dashboard.speedProgress.status === "queued";
-  const busy = scanRunning || speedRunning;
+  const videoRunning =
+    dashboard.videoProgress.status === "running" || dashboard.videoProgress.status === "queued";
+  const busy = scanRunning || speedRunning || videoRunning;
 
   useEffect(() => {
     if (view === "wifi") {
@@ -335,6 +338,17 @@ export default function App() {
               />
               <SpeedInsights history={dashboard.speedHistory} />
             </div>
+          )}
+
+          {view === "video" && (
+            <VideoQualityView
+              latest={dashboard.videoHistory.latest}
+              history={dashboard.videoHistory.history}
+              progress={dashboard.videoProgress}
+              disabled={busy && !videoRunning}
+              onStart={() => void dashboard.startVideoTest()}
+              onCancel={() => void dashboard.cancelVideoTest()}
+            />
           )}
 
           {view === "historial" && (

@@ -10,11 +10,17 @@ from pathlib import Path
 from typing import Literal
 
 from scanwifi.config import ScanConfig
-from scanwifi.domain.models import ScanReport, SortField, SpeedTestResult
+from scanwifi.domain.models import (
+    ScanReport,
+    SortField,
+    SpeedTestResult,
+    VideoQualityResult,
+)
 from scanwifi.engine.pipeline import ScanOrchestrator
 from scanwifi.storage.sqlite_repo import SqliteTrustRepository
 from scanwifi.web.schemas import JobView
 from scanwifi.web.speedtest import run_speedtest
+from scanwifi.web.video_quality import run_video_quality_test
 
 JobStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
 
@@ -39,6 +45,7 @@ class Job:
     completed_at: datetime | None = None
     report: ScanReport | None = None
     speedtest: SpeedTestResult | None = None
+    video_test: VideoQualityResult | None = None
     task: asyncio.Task[None] | None = field(default=None, repr=False)
 
     def view(self) -> JobView:
@@ -142,7 +149,7 @@ class ScanJobManager(_BaseJobManager):
     async def start(self, config: ScanConfig, sort_by: SortField = SortField.STATUS) -> Job:
         job = Job(job_id=uuid.uuid4().hex[:12], kind=self.kind)
         if not await self.gate.acquire(self.kind, job.job_id):
-            raise JobBusyError("Ya hay un escaneo o test de velocidad en curso.")
+            raise JobBusyError("Ya hay un escaneo o prueba de red en curso.")
         self.jobs[job.job_id] = job
         job.task = asyncio.create_task(self._run(job, config, sort_by))
         self._prune_jobs()
@@ -209,7 +216,7 @@ class SpeedTestJobManager(_BaseJobManager):
     async def start(self) -> Job:
         job = Job(job_id=uuid.uuid4().hex[:12], kind=self.kind)
         if not await self.gate.acquire(self.kind, job.job_id):
-            raise JobBusyError("Ya hay un escaneo o test de velocidad en curso.")
+            raise JobBusyError("Ya hay un escaneo o prueba de red en curso.")
         self.jobs[job.job_id] = job
         job.task = asyncio.create_task(self._run(job))
         self._prune_jobs()
@@ -246,6 +253,72 @@ class SpeedTestJobManager(_BaseJobManager):
             job.status = "failed"
             job.error = str(exc)
             job.message = "El test de velocidad fallo"
+            job.completed_at = datetime.now(UTC)
+        finally:
+            if job.completed_at is None:
+                job.completed_at = datetime.now(UTC)
+            await self.gate.release(self.kind, job.job_id)
+
+
+class VideoTestJobManager(_BaseJobManager):
+    """Runs video quality / streaming capacity probes in the background."""
+
+    def __init__(self, db_path: Path, gate: OperationGate) -> None:
+        super().__init__("video-test", gate)
+        self.db_path = db_path
+        self.latest_result: VideoQualityResult | None = None
+        self._load_latest()
+
+    def _repository(self) -> SqliteTrustRepository:
+        repo = SqliteTrustRepository(self.db_path)
+        repo.initialize()
+        return repo
+
+    def _load_latest(self) -> None:
+        repo = self._repository()
+        self.latest_result = repo.get_latest_video_test()
+
+    async def refresh_latest(self) -> VideoQualityResult | None:
+        await asyncio.to_thread(self._load_latest)
+        return self.latest_result
+
+    async def start(self) -> Job:
+        job = Job(job_id=uuid.uuid4().hex[:12], kind=self.kind)
+        if not await self.gate.acquire(self.kind, job.job_id):
+            raise JobBusyError("Ya hay un escaneo o prueba de red en curso.")
+        self.jobs[job.job_id] = job
+        job.task = asyncio.create_task(self._run(job))
+        self._prune_jobs()
+        return job
+
+    async def _run(self, job: Job) -> None:
+        job.status = "running"
+        job.started_at = datetime.now(UTC)
+        job.progress = 2
+        job.message = "Iniciando prueba de calidad de video"
+        try:
+
+            def on_progress(percent: int, message: str) -> None:
+                job.progress = max(job.progress, min(99, percent))
+                job.message = message
+
+            result = await run_video_quality_test(progress=on_progress)
+            repo = self._repository()
+            saved = await asyncio.to_thread(repo.save_video_test, result)
+            self.latest_result = saved
+            job.video_test = saved
+            job.status = "completed"
+            job.progress = 100
+            job.message = "Prueba de calidad de video completada"
+        except asyncio.CancelledError:
+            job.status = "cancelled"
+            job.message = "Prueba de calidad de video cancelada"
+            job.completed_at = datetime.now(UTC)
+            raise
+        except Exception as exc:
+            job.status = "failed"
+            job.error = str(exc)
+            job.message = "La prueba de calidad de video falló"
             job.completed_at = datetime.now(UTC)
         finally:
             if job.completed_at is None:

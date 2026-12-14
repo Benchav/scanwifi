@@ -7,7 +7,12 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from scanwifi.domain.models import ScanReport, ScanRunSummary, SpeedTestResult
+from scanwifi.domain.models import (
+    ScanReport,
+    ScanRunSummary,
+    SpeedTestResult,
+    VideoQualityResult,
+)
 
 
 class WifiNetwork(BaseModel):
@@ -153,6 +158,19 @@ class SpeedTestHistory(BaseModel):
 
     latest: SpeedTestResult | None = None
     history: list[SpeedTestResult] = Field(default_factory=list)
+
+
+class VideoTestJobResponse(BaseModel):
+    """Identifier returned when a video quality test is accepted."""
+
+    job_id: str
+
+
+class VideoTestHistory(BaseModel):
+    """Video quality results and the latest measurement."""
+
+    latest: VideoQualityResult | None = None
+    history: list[VideoQualityResult] = Field(default_factory=list)
 
 
 class PresenceDevice(BaseModel):

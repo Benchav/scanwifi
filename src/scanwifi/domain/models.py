@@ -260,6 +260,28 @@ class ScanRunSummary(BaseModel):
     unrecognized_count: int = 0
 
 
+class VideoTierStatus(StrEnum):
+    """Whether a measured connection can sustain one video quality tier."""
+
+    SUPPORTED_WITH_MARGIN = "supported_with_margin"
+    SUPPORTED = "supported"
+    BORDERLINE = "borderline"
+    UNSUPPORTED = "unsupported"
+
+
+class VideoQualityTier(BaseModel):
+    """Per-quality evaluation against measured sustained throughput."""
+
+    quality_key: str
+    label: str
+    resolution: str
+    reference_bitrate_mbps: float
+    required_mbps: float
+    status: VideoTierStatus
+    headroom_mbps: float = 0.0
+    detail: str = ""
+
+
 class SpeedTestResult(BaseModel):
     """Measured Internet speed for a given moment and server."""
 
@@ -281,3 +303,42 @@ class SpeedTestResult(BaseModel):
     loaded_latency_ms: float | None = None
     data_used_mb: float | None = None
     result_url: str | None = None
+
+
+class VideoQualityResult(BaseModel):
+    """Measured video-streaming capability over the current connection."""
+
+    id: int | None = None
+    tested_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    engine: str = "native-video-http"
+    server_name: str | None = None
+    server_id: str | None = None
+    isp: str | None = None
+    public_ip: str | None = None
+    sustained_download_mbps: float
+    peak_download_mbps: float
+    p10_download_mbps: float
+    sustained_upload_mbps: float | None = None
+    latency_idle_ms: float
+    latency_p95_ms: float
+    jitter_ms: float
+    loaded_latency_ms: float | None = None
+    latency_increase_ms: float | None = None
+    stability_score: int = 0
+    confidence: ConfidenceLevel = ConfidenceLevel.MEDIUM
+    max_quality: str = "Sin calidad estable"
+    max_quality_key: str = "none"
+    video_call_quality: str = "No determinada"
+    data_used_mb: float = 0.0
+    duration_seconds: float = 0.0
+    wifi_ssid: str | None = None
+    wifi_band: str | None = None
+    wifi_channel: int | None = None
+    wifi_signal_percent: int | None = None
+    wifi_rssi: int | None = None
+    wifi_link_rx_mbps: float | None = None
+    wifi_radio_type: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+    recommendations: list[str] = Field(default_factory=list)
+    tiers: list[VideoQualityTier] = Field(default_factory=list)
+    details: dict[str, Any] = Field(default_factory=dict)

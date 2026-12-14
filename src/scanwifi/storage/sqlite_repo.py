@@ -20,6 +20,8 @@ from scanwifi.domain.models import (
     ScanRunSummary,
     SpeedTestResult,
     TrustRecord,
+    VideoQualityResult,
+    VideoQualityTier,
 )
 from scanwifi.engine.naming import is_probable_generated_label, sanitize_profile_names
 
@@ -140,6 +142,43 @@ class SqliteTrustRepository:
                     owner TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS video_tests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    tested_at TEXT NOT NULL,
+                    engine TEXT NOT NULL DEFAULT 'native-video-http',
+                    server_name TEXT,
+                    server_id TEXT,
+                    isp TEXT,
+                    public_ip TEXT,
+                    sustained_download_mbps REAL NOT NULL,
+                    peak_download_mbps REAL NOT NULL,
+                    p10_download_mbps REAL NOT NULL,
+                    sustained_upload_mbps REAL,
+                    latency_idle_ms REAL NOT NULL,
+                    latency_p95_ms REAL NOT NULL,
+                    jitter_ms REAL NOT NULL,
+                    loaded_latency_ms REAL,
+                    latency_increase_ms REAL,
+                    stability_score INTEGER NOT NULL DEFAULT 0,
+                    confidence TEXT NOT NULL DEFAULT 'Media',
+                    max_quality TEXT NOT NULL,
+                    max_quality_key TEXT NOT NULL,
+                    video_call_quality TEXT NOT NULL,
+                    data_used_mb REAL NOT NULL DEFAULT 0,
+                    duration_seconds REAL NOT NULL DEFAULT 0,
+                    wifi_ssid TEXT,
+                    wifi_band TEXT,
+                    wifi_channel INTEGER,
+                    wifi_signal_percent INTEGER,
+                    wifi_rssi INTEGER,
+                    wifi_link_rx_mbps REAL,
+                    wifi_radio_type TEXT,
+                    warnings_json TEXT NOT NULL DEFAULT '[]',
+                    recommendations_json TEXT NOT NULL DEFAULT '[]',
+                    tiers_json TEXT NOT NULL DEFAULT '[]',
+                    details_json TEXT NOT NULL DEFAULT '{}'
                 );
                 """
             )
@@ -929,3 +968,166 @@ class SqliteTrustRepository:
                 "SELECT * FROM speed_tests ORDER BY tested_at DESC LIMIT 1"
             ).fetchone()
         return self._row_to_speed_test(row) if row else None
+
+    def save_video_test(self, result: VideoQualityResult) -> VideoQualityResult:
+        """Persist a video quality measurement and return it with its database id."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO video_tests (
+                    tested_at, engine, server_name, server_id, isp, public_ip,
+                    sustained_download_mbps, peak_download_mbps, p10_download_mbps,
+                    sustained_upload_mbps, latency_idle_ms, latency_p95_ms, jitter_ms,
+                    loaded_latency_ms, latency_increase_ms, stability_score, confidence,
+                    max_quality, max_quality_key, video_call_quality, data_used_mb,
+                    duration_seconds, wifi_ssid, wifi_band, wifi_channel,
+                    wifi_signal_percent, wifi_rssi, wifi_link_rx_mbps, wifi_radio_type,
+                    warnings_json, recommendations_json, tiers_json, details_json
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                )
+                """,
+                (
+                    result.tested_at.isoformat(),
+                    result.engine,
+                    result.server_name,
+                    result.server_id,
+                    result.isp,
+                    result.public_ip,
+                    result.sustained_download_mbps,
+                    result.peak_download_mbps,
+                    result.p10_download_mbps,
+                    result.sustained_upload_mbps,
+                    result.latency_idle_ms,
+                    result.latency_p95_ms,
+                    result.jitter_ms,
+                    result.loaded_latency_ms,
+                    result.latency_increase_ms,
+                    result.stability_score,
+                    result.confidence.value,
+                    result.max_quality,
+                    result.max_quality_key,
+                    result.video_call_quality,
+                    result.data_used_mb,
+                    result.duration_seconds,
+                    result.wifi_ssid,
+                    result.wifi_band,
+                    result.wifi_channel,
+                    result.wifi_signal_percent,
+                    result.wifi_rssi,
+                    result.wifi_link_rx_mbps,
+                    result.wifi_radio_type,
+                    json.dumps(result.warnings, ensure_ascii=False),
+                    json.dumps(result.recommendations, ensure_ascii=False),
+                    json.dumps(
+                        [tier.model_dump(mode="json") for tier in result.tiers],
+                        ensure_ascii=False,
+                    ),
+                    json.dumps(result.details, ensure_ascii=False),
+                ),
+            )
+            result.id = int(cursor.lastrowid or 0)
+        return result
+
+    @staticmethod
+    def _row_to_video_test(row: sqlite3.Row) -> VideoQualityResult:
+        def load_json(raw: object, fallback: object) -> object:
+            if not raw:
+                return fallback
+            try:
+                return json.loads(str(raw))
+            except (TypeError, ValueError):
+                return fallback
+
+        warnings_raw = load_json(row["warnings_json"], [])
+        recommendations_raw = load_json(row["recommendations_json"], [])
+        tiers_raw = load_json(row["tiers_json"], [])
+        details_raw = load_json(row["details_json"], {})
+        try:
+            confidence = ConfidenceLevel(str(row["confidence"]))
+        except ValueError:
+            confidence = ConfidenceLevel.MEDIUM
+        tiers = [
+            VideoQualityTier.model_validate(item)
+            for item in tiers_raw
+            if isinstance(item, dict)
+        ] if isinstance(tiers_raw, list) else []
+        return VideoQualityResult(
+            id=int(row["id"]),
+            tested_at=datetime.fromisoformat(str(row["tested_at"])),
+            engine=str(row["engine"] or "native-video-http"),
+            server_name=row["server_name"],
+            server_id=row["server_id"],
+            isp=row["isp"],
+            public_ip=row["public_ip"],
+            sustained_download_mbps=float(row["sustained_download_mbps"]),
+            peak_download_mbps=float(row["peak_download_mbps"]),
+            p10_download_mbps=float(row["p10_download_mbps"]),
+            sustained_upload_mbps=(
+                float(row["sustained_upload_mbps"])
+                if row["sustained_upload_mbps"] is not None
+                else None
+            ),
+            latency_idle_ms=float(row["latency_idle_ms"]),
+            latency_p95_ms=float(row["latency_p95_ms"]),
+            jitter_ms=float(row["jitter_ms"]),
+            loaded_latency_ms=(
+                float(row["loaded_latency_ms"])
+                if row["loaded_latency_ms"] is not None
+                else None
+            ),
+            latency_increase_ms=(
+                float(row["latency_increase_ms"])
+                if row["latency_increase_ms"] is not None
+                else None
+            ),
+            stability_score=int(row["stability_score"]),
+            confidence=confidence,
+            max_quality=str(row["max_quality"]),
+            max_quality_key=str(row["max_quality_key"]),
+            video_call_quality=str(row["video_call_quality"]),
+            data_used_mb=float(row["data_used_mb"] or 0.0),
+            duration_seconds=float(row["duration_seconds"] or 0.0),
+            wifi_ssid=row["wifi_ssid"],
+            wifi_band=row["wifi_band"],
+            wifi_channel=int(row["wifi_channel"]) if row["wifi_channel"] is not None else None,
+            wifi_signal_percent=(
+                int(row["wifi_signal_percent"])
+                if row["wifi_signal_percent"] is not None
+                else None
+            ),
+            wifi_rssi=int(row["wifi_rssi"]) if row["wifi_rssi"] is not None else None,
+            wifi_link_rx_mbps=(
+                float(row["wifi_link_rx_mbps"])
+                if row["wifi_link_rx_mbps"] is not None
+                else None
+            ),
+            wifi_radio_type=row["wifi_radio_type"],
+            warnings=[str(item) for item in warnings_raw] if isinstance(warnings_raw, list) else [],
+            recommendations=(
+                [str(item) for item in recommendations_raw]
+                if isinstance(recommendations_raw, list)
+                else []
+            ),
+            tiers=tiers,
+            details=details_raw if isinstance(details_raw, dict) else {},
+        )
+
+    def list_video_tests(self, limit: int = 50) -> list[VideoQualityResult]:
+        """Return recent video quality tests, newest first."""
+        safe_limit = max(1, min(limit, 500))
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM video_tests ORDER BY tested_at DESC LIMIT ?",
+                (safe_limit,),
+            ).fetchall()
+        return [self._row_to_video_test(row) for row in rows]
+
+    def get_latest_video_test(self) -> VideoQualityResult | None:
+        """Return the most recent video quality test result."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM video_tests ORDER BY tested_at DESC LIMIT 1"
+            ).fetchone()
+        return self._row_to_video_test(row) if row else None

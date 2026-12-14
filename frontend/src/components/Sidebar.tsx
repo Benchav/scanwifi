@@ -3,6 +3,7 @@ import {
   Gauge,
   History,
   LayoutDashboard,
+  MonitorPlay,
   Router,
   Settings2,
   ShieldCheck,
@@ -21,6 +22,7 @@ const NAV_ITEMS: Array<{
   { key: "dispositivos", label: "Dispositivos", icon: Smartphone },
   { key: "wifi", label: "Wi-Fi", icon: Wifi },
   { key: "velocidad", label: "Velocidad", icon: Gauge },
+  { key: "video", label: "Video", icon: MonitorPlay },
   { key: "historial", label: "Historial", icon: History },
   { key: "ajustes", label: "Ajustes", icon: Settings2 },
 ];

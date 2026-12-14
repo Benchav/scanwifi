@@ -85,7 +85,20 @@ if (-not $CertificateThumbprint) {
 
 $portableZip = "dist\ScanWiFiJoshBen-Portable-$version.zip"
 Write-Host "==> Creando ZIP portable" -ForegroundColor Cyan
-Compress-Archive -Path "dist\ScanWiFiJoshBen\*" -DestinationPath $portableZip -CompressionLevel Optimal -Force
+$zipCreated = $false
+for ($attempt = 1; $attempt -le 3; $attempt++) {
+    Remove-Item -Force $portableZip -ErrorAction SilentlyContinue
+    try {
+        Compress-Archive -Path "dist\ScanWiFiJoshBen\*" -DestinationPath $portableZip -CompressionLevel Optimal -Force -ErrorAction Stop
+        $zipCreated = $true
+        break
+    } catch {
+        if ($attempt -eq 3) { throw }
+        Write-Warning "El ZIP portable estaba bloqueado temporalmente (intento $attempt/3): $($_.Exception.Message)"
+        Start-Sleep -Seconds 2
+    }
+}
+if (-not $zipCreated) { throw "No se pudo crear el ZIP portable." }
 
 $isccCandidates = @()
 $isccCommand = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue

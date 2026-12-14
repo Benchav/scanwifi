@@ -40,6 +40,7 @@ a = Analysis(
     binaries=[],
     datas=[
         (str(SRC / "scanwifi" / "web" / "static"), "scanwifi/web/static"),
+        (str(SRC / "scanwifi" / "assets"), "scanwifi/assets"),
         (str(WIN / "scanwifi.ico"), "packaging/windows"),
     ],
     hiddenimports=hiddenimports,

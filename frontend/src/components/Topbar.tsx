@@ -1,4 +1,4 @@
-import { Clock3, RefreshCw, ScanLine } from "lucide-react";
+import { Clock3, Download, RefreshCw, ScanLine, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ViewKey } from "../types";
 
@@ -38,11 +38,26 @@ interface TopbarProps {
   refreshing: boolean;
   scanning: boolean;
   busy: boolean;
+  canInstall: boolean;
+  installingApp: boolean;
   onRefresh: () => void;
   onScan: () => void;
+  onInstallApp: () => void;
+  onOpenAppInfo: () => void;
 }
 
-export function Topbar({ view, refreshing, scanning, busy, onRefresh, onScan }: TopbarProps) {
+export function Topbar({
+  view,
+  refreshing,
+  scanning,
+  busy,
+  canInstall,
+  installingApp,
+  onRefresh,
+  onScan,
+  onInstallApp,
+  onOpenAppInfo,
+}: TopbarProps) {
   const [clock, setClock] = useState(() => new Date());
   useEffect(() => {
     const timer = window.setInterval(() => setClock(new Date()), 1000);
@@ -70,6 +85,26 @@ export function Topbar({ view, refreshing, scanning, busy, onRefresh, onScan }: 
       </div>
 
       <div className="topbar__actions">
+        <button
+          type="button"
+          className="icon-btn topbar__app-btn"
+          onClick={onOpenAppInfo}
+          aria-label="Aplicación y permisos"
+          title="Aplicación y permisos"
+        >
+          <ShieldCheck size={17} />
+        </button>
+        {canInstall && (
+          <button
+            type="button"
+            className="btn btn--ghost topbar__install-btn"
+            onClick={onInstallApp}
+            disabled={installingApp}
+          >
+            <Download size={16} />
+            {installingApp ? "Instalando..." : "Instalar app"}
+          </button>
+        )}
         <button
           type="button"
           className="btn btn--ghost"

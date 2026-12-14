@@ -201,7 +201,24 @@ export function useDashboard() {
     try {
       const [latest] = await Promise.all([refreshReport(), refreshScans(), refreshNetwork()]);
       setReport(latest);
-      pushToast("success", "Escaneo completado", `${latest?.total_devices ?? 0} dispositivos detectados.`);
+      const message = `${latest?.total_devices ?? 0} dispositivos detectados.`;
+      pushToast("success", "Escaneo completado", message);
+      if (
+        typeof Notification !== "undefined" &&
+        Notification.permission === "granted" &&
+        !document.hasFocus()
+      ) {
+        try {
+          new Notification("Scan WiFi JoshBen", {
+            body: `Escaneo completado. ${message}`,
+            icon: "/icons/icon-192.png",
+            badge: "/icons/icon-192.png",
+            tag: "scanwifi-scan-complete",
+          });
+        } catch {
+          // Some browsers block notifications from non-installed contexts.
+        }
+      }
     } catch (error) {
       pushToast("error", "Escaneo finalizado con avisos", getErrorMessage(error));
     }

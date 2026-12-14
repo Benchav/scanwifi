@@ -41,6 +41,15 @@ def default_data_dir() -> Path:
     return Path.home() / f".{APP_ID.lower()}"
 
 
+def _port_is_available(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        try:
+            probe.bind((host, port))
+        except OSError:
+            return False
+        return True
+
+
 def find_free_port(host: str, preferred: int) -> int:
     """Find a free local TCP port starting from the preferred value."""
     last_error: OSError | None = None
@@ -210,14 +219,49 @@ def setup_logging(data_dir: Path, console: bool) -> Path:
     return log_file
 
 
-def _resource_icon_path() -> Path:
+def _resource_icon_candidates(
+    desktop_file: Path | None = None,
+    bundle_root: str | Path | None = None,
+    executable: str | Path | None = None,
+) -> list[Path]:
+    """Return icon locations for repo, PyInstaller, and installed PWA layouts."""
+    module_path = (desktop_file or Path(__file__)).resolve()
+    package_dir = module_path.parent
     candidates: list[Path] = []
-    bundle_root = getattr(sys, "_MEIPASS", None)
-    if bundle_root:
-        candidates.append(Path(bundle_root) / "packaging" / "windows" / "scanwifi.ico")
-    repo_root = Path(__file__).resolve().parents[2]
-    candidates.append(repo_root / "packaging" / "windows" / "scanwifi.ico")
-    candidates.append(Path(__file__).resolve().parent / "scanwifi.ico")
+
+    if bundle_root is not None:
+        resolved_bundle = Path(bundle_root)
+        candidates.append(resolved_bundle / "packaging" / "windows" / "scanwifi.ico")
+        candidates.append(resolved_bundle / "scanwifi" / "assets" / "scanwifi.ico")
+
+    # Icon shipped inside the scanwifi package (wheel, PWA runtime, source tree).
+    candidates.append(package_dir / "assets" / "scanwifi.ico")
+    candidates.append(package_dir / "scanwifi.ico")
+
+    parents = module_path.parents
+    if len(parents) > 2:
+        # Repo layout: src/scanwifi/desktop.py -> repo/packaging/windows/scanwifi.ico
+        candidates.append(parents[2] / "packaging" / "windows" / "scanwifi.ico")
+    if len(parents) > 4:
+        # PWA install layout: app/runtime/Lib/site-packages/scanwifi/desktop.py
+        candidates.append(parents[4] / "assets" / "scanwifi.ico")
+
+    if executable is not None:
+        exe_dir = Path(executable).resolve().parent
+        # Installed PWA: app/runtime/pythonw.exe -> app/assets/scanwifi.ico
+        candidates.append(exe_dir.parent / "assets" / "scanwifi.ico")
+        candidates.append(exe_dir / "assets" / "scanwifi.ico")
+        candidates.append(exe_dir / "packaging" / "windows" / "scanwifi.ico")
+
+    return candidates
+
+
+def _resource_icon_path() -> Path:
+    candidates = _resource_icon_candidates(
+        desktop_file=Path(__file__),
+        bundle_root=getattr(sys, "_MEIPASS", None),
+        executable=sys.executable,
+    )
     for candidate in candidates:
         if candidate.is_file():
             return candidate
@@ -241,10 +285,12 @@ class DesktopServer:
         data_dir: Path,
         host: str = DEFAULT_HOST,
         preferred_port: int = DEFAULT_PORT,
+        strict_port: bool = False,
     ) -> None:
         self.data_dir = data_dir
         self.host = host
         self.preferred_port = preferred_port
+        self.strict_port = strict_port
         self.port = preferred_port
         self.url = f"http://{host}:{preferred_port}"
         self._server: Any | None = None
@@ -257,7 +303,15 @@ class DesktopServer:
 
         data_dir = self.data_dir / "data"
         data_dir.mkdir(parents=True, exist_ok=True)
-        self.port = find_free_port(self.host, self.preferred_port)
+        if self.strict_port:
+            if not _port_is_available(self.host, self.preferred_port):
+                raise RuntimeError(
+                    f"El puerto {self.preferred_port} esta ocupado por otra aplicacion. "
+                    "Cierrala y vuelve a intentar."
+                )
+            self.port = self.preferred_port
+        else:
+            self.port = find_free_port(self.host, self.preferred_port)
         self.url = f"http://{self.host}:{self.port}"
         db_path = data_dir / "scanwifi.db"
         application = create_app(db_path=db_path)
@@ -361,6 +415,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Interfaz local (por defecto 127.0.0.1).",
     )
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Puerto local preferido.")
+    parser.add_argument(
+        "--strict-port",
+        action="store_true",
+        help="Fallar si el puerto preferido esta ocupado (necesario para la PWA instalada).",
+    )
     parser.add_argument("--data-dir", type=Path, default=None, help="Carpeta de datos alternativa.")
     parser.add_argument(
         "--no-browser",
@@ -398,7 +457,12 @@ def main(argv: list[str] | None = None) -> int:
         _release_instance_mutex(mutex_handle)
         return 0
 
-    server = DesktopServer(data_dir, host=args.host, preferred_port=args.port)
+    server = DesktopServer(
+        data_dir,
+        host=args.host,
+        preferred_port=args.port,
+        strict_port=args.strict_port,
+    )
     try:
         url = server.start()
         if not args.no_browser:
@@ -424,7 +488,8 @@ def main(argv: list[str] | None = None) -> int:
                 "No se pudo iniciar el icono de bandeja del sistema.\n"
                 f"El panel sigue disponible en {url}\n\nDetalle: {exc}",
             )
-            webbrowser.open(url)
+            if not args.no_browser:
+                webbrowser.open(url)
             try:
                 while True:
                     time.sleep(0.5)

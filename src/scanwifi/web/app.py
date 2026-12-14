@@ -1465,6 +1465,35 @@ def create_app(
             **_precision_tools(),
         }
 
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    async def pwa_manifest() -> Response:
+        manifest = resolved_static / "manifest.webmanifest"
+        if not manifest.exists():
+            raise HTTPException(status_code=404, detail="Manifiesto PWA no disponible.")
+        return FileResponse(
+            manifest,
+            media_type="application/manifest+json",
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "X-ScanWiFi-Version": __version__,
+            },
+        )
+
+    @app.get("/sw.js", include_in_schema=False)
+    async def service_worker() -> Response:
+        worker = resolved_static / "sw.js"
+        if not worker.exists():
+            raise HTTPException(status_code=404, detail="Service worker no disponible.")
+        return FileResponse(
+            worker,
+            media_type="application/javascript",
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "Service-Worker-Allowed": "/",
+                "X-ScanWiFi-Version": __version__,
+            },
+        )
+
     @app.get("/", include_in_schema=False)
     async def root() -> Response:
         index = resolved_static / "index.html"

@@ -118,12 +118,62 @@ def test_embedded_server_starts_serves_panel_and_stops(tmp_path: Path) -> None:
     assert not desktop._health_ok("127.0.0.1", port, timeout=0.3)
 
 
+def test_resource_icon_exists_in_source_tree() -> None:
+    icon = desktop._resource_icon_path()
+    assert icon.is_file()
+    assert icon.name == "scanwifi.ico"
+
+
+def test_resource_icon_resolves_installed_pwa_layout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_dir = tmp_path / "app"
+    runtime_dir = app_dir / "runtime"
+    assets_dir = app_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    desktop_file = runtime_dir / "Lib" / "site-packages" / "scanwifi" / "desktop.py"
+    desktop_file.parent.mkdir(parents=True)
+    desktop_file.write_text("", encoding="utf-8")
+    source_icon = Path(desktop.__file__).resolve().parent / "assets" / "scanwifi.ico"
+    target_icon = assets_dir / "scanwifi.ico"
+    target_icon.write_bytes(source_icon.read_bytes())
+
+    monkeypatch.setattr(desktop, "__file__", str(desktop_file))
+    monkeypatch.setattr(desktop.sys, "executable", str(runtime_dir / "pythonw.exe"))
+    monkeypatch.delattr(desktop.sys, "_MEIPASS", raising=False)
+
+    assert desktop._resource_icon_path() == target_icon.resolve()
+
+
+def test_resource_icon_bundled_in_package() -> None:
+    package_icon = Path(desktop.__file__).resolve().parent / "assets" / "scanwifi.ico"
+    assert package_icon.is_file()
+    assert package_icon.read_bytes()[:4] == b"\x00\x00\x01\x00"
+
+
+def test_strict_port_fails_when_port_is_occupied(tmp_path: Path) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        occupied = int(listener.getsockname()[1])
+        server = desktop.DesktopServer(
+            tmp_path,
+            host="127.0.0.1",
+            preferred_port=occupied,
+            strict_port=True,
+        )
+        with pytest.raises(RuntimeError, match=str(occupied)):
+            server.start()
+
+
 def test_parser_defaults_and_version(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     args = desktop.build_parser().parse_args([])
     assert args.host == "127.0.0.1"
     assert args.port == 8765
+    assert args.strict_port is False
     assert args.no_browser is False
     assert args.no_tray is False
 

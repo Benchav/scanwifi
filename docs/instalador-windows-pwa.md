@@ -1,0 +1,90 @@
+# Instalador Windows PWA (`instaladorwindows`)
+
+Esta carpeta permite instalar Scan WiFi JoshBen en Windows 10/11 x64 como una **PWA con apariencia de aplicación nativa**, sin depender de un `.exe` propio sin firmar. Está pensada para equipos con **Smart App Control** activo.
+
+## Cómo funciona
+
+```text
+instaladorwindows\
+  Instalar-ScanWiFi.cmd       → doble clic para instalar
+  Desinstalar-ScanWiFi.cmd    → desinstalador
+  instalar.ps1                → lógica del instalador
+  desinstalar.ps1             → lógica del desinstalador
+  LEEME.txt                   → instrucciones para el usuario
+  app\                        → generado por scripts/build_instaladorwindows.ps1
+    runtime\                  → Python 3.12.10 embeddable x64 oficial (firmado PSF)
+    assets\scanwifi.ico
+    VERSION.txt
+  exe\
+    ScanWiFiJoshBen-Setup-0.7.0.exe → instalador .exe clásico autocontenido
+```
+
+El `.exe` de `instaladorwindows\exe\` es el instalador Inno Setup autocontenido para compartir como archivo único. Funciona en Windows 10/11 x64 sin Smart App Control activo o con firma de código reconocida; en un equipo con Smart App Control activo Windows puede bloquearlo por no estar firmado, por lo que en ese caso debe usarse `Instalar-ScanWiFi.cmd` (ruta PWA) o firmar el `.exe`.
+
+1. `instalar.ps1` copia la aplicación en `%LOCALAPPDATA%\ScanWiFiJoshBen\app`.
+2. Crea un inicio automático al iniciar sesión apuntando a `pythonw.exe -m scanwifi.desktop --no-browser --strict-port` (sin consola).
+3. Inicia el backend local en `http://127.0.0.1:8765` y comprueba `/api/health`.
+4. Abre Microsoft Edge en `http://127.0.0.1:8765/?instalar=1` para que el usuario pulse **Instalar aplicación**.
+5. La PWA instalada se abre en ventana propia (`display: standalone`), con icono en Inicio y barra de tareas.
+6. Registra la entrada de desinstalación por usuario en `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ScanWiFiJoshBen` y accesos directos en Inicio.
+
+El desinstalador detiene el servicio, elimina inicio automático, accesos directos, registro y archivos de la app, y pregunta si conservar `data\` y `logs\`. La PWA instalada en Edge se quita desde `edge://apps` o Configuración de Windows → Aplicaciones.
+
+## Smart App Control y firma
+
+- El backend usa el **Python 3.12.10 embeddable oficial** descargado de `python.org`; el build verifica el SHA-256 del ZIP y que `python.exe` y `pythonw.exe` tengan firma válida de **Python Software Foundation**.
+- El frontend se ejecuta como PWA en **Microsoft Edge**, ambos componentes de confianza para Smart App Control.
+- No se lanza ningún `.exe` propio sin firmar.
+- Zeroconf se instala con sus extensiones `.pyd` eliminadas para forzar el respaldo Python puro, porque Smart App Control puede bloquear extensiones nativas sin firmar. El resto de dependencias nativas necesarias (pydantic-core, psutil, Pillow) cuentan con reputación aceptada en el equipo de pruebas.
+- El instalador `.exe` clásico de Inno Setup sigue disponible en `dist\` para equipos sin Smart App Control, pero no se usa en esta ruta.
+
+## PWA
+
+- `frontend/public/manifest.webmanifest`: nombre, iconos 192/512 y maskable, `display: standalone`, colores, atajos a Resumen/Dispositivos/Wi-Fi.
+- `frontend/public/sw.js`: cachea solo el shell de la interfaz; **no intercepta ni cachea `/api`**.
+- `frontend/public/icons/`: iconos PNG generados por `scripts/generate_pwa_icons.py`.
+- `frontend/index.html`: manifest, theme-color, apple-touch-icon, captura temprana de `beforeinstallprompt`.
+- `frontend/src/hooks/usePwa.ts`: consentimiento de red local, instalación, notificaciones opcionales y almacenamiento persistente.
+- `frontend/src/components/PwaOnboarding.tsx`: pantalla de permisos y diagnóstico Wi-Fi/ubicación de Windows.
+- El consentimiento de red local se guarda en `localStorage` (`scanwifi.pwa.network-consent.v1`); si no existe, el botón de escaneo abre la pantalla de permisos antes de iniciar el escaneo.
+- Las credenciales del router y la contraseña Wi-Fi no se guardan y solo se solicitan bajo demanda.
+
+## Reconstruir el instalador
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[dev,windows]"
+.\scripts\build_instaladorwindows.ps1
+```
+
+El script:
+
+1. Compila el frontend (`npm --prefix frontend run build`).
+2. Genera los iconos PWA.
+3. Descarga y verifica Python 3.12.10 embeddable x64.
+4. Instala las dependencias para CPython 3.12 win_amd64.
+5. Copia `src/scanwifi`, elimina `.pyd` de zeroconf y comprueba todos los imports con `runtime\python.exe`.
+6. Deja la carpeta `instaladorwindows\app\` lista para distribuir junto con los scripts.
+
+`instaladorwindows\app\` está ignorada por git para no versionar binarios; los scripts y el README sí se versionan.
+
+## Pruebas
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q tests\test_pwa.py tests\test_instalador_windows.py tests\test_desktop.py
+```
+
+Prueba de instalación en una carpeta temporal (sin abrir Edge):
+
+```powershell
+.\instaladorwindows\instalar.ps1 -NoLaunch -InstallRoot "$env:TEMP\scanwifi-test"
+Invoke-RestMethod http://127.0.0.1:8765/api/health
+.\instaladorwindows\desinstalar.ps1 -Force -RemoveData -InstallRoot "$env:TEMP\scanwifi-test"
+```
+
+## Limitaciones honestas
+
+- La instalación de la PWA requiere un clic de confirmación en Edge (`Instalar aplicación`), por seguridad del navegador; no se puede instalar silenciosamente sin políticas administradas.
+- El servicio local debe estar en ejecución para escanear la red; se configura para iniciar con la sesión de Windows.
+- El navegador no concede acceso directo a `netsh`, a la LAN ni al router; el consentimiento de la app habilita al servicio local, que es quien realiza el escaneo.
+- Para listar redes Wi-Fi cercanas, Windows puede requerir Ubicación activada en Configuración → Privacidad y seguridad → Ubicación.
+- Solo Windows 10/11 x64 con Microsoft Edge.

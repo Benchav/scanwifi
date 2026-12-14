@@ -1,5 +1,8 @@
 # Versión Windows `.exe` — rama `instal_windows`
 
+> Para equipos con Smart App Control activo se recomienda la ruta PWA documentada en
+> [Instalador Windows PWA](instalador-windows-pwa.md), que no requiere un `.exe` propio firmado.
+
 Esta rama añade el empaquetado de Scan WiFi JoshBen como aplicación de escritorio para Windows 10/11 x64, sin requerir Python instalado en el equipo del usuario.
 
 ## Qué se genera
@@ -14,7 +17,7 @@ dist/
   SHA256SUMS-0.7.0.txt
 ```
 
-- **Instalador `.exe`**: instala por usuario en `%LOCALAPPDATA%\Programs\ScanWiFiJoshBen`, crea accesos directos en Inicio y escritorio (opcional) e incluye desinstalador. No requiere administrador.
+- **Instalador `.exe`**: instala por usuario en `%LOCALAPPDATA%\Programs\ScanWiFiJoshBen`, crea accesos directos en Inicio y escritorio (opcional) e incluye desinstalador. No requiere administrador. Una copia del instalador para compartir está en `instaladorwindows\exe\ScanWiFiJoshBen-Setup-0.7.0.exe`.
 - **Portable ZIP**: se descomprime y se ejecuta `ScanWiFiJoshBen.exe` directamente.
 - **SHA256SUMS**: hashes de los artefactos para verificar la descarga.
 

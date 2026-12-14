@@ -6,6 +6,7 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+instaladorwindows/app/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/

@@ -47,6 +47,7 @@ Combina un motor Python asíncrono (ARP, ICMP, TCP, mDNS, SSDP/UPnP, WSD, NetBIO
 - **Video**: prueba de capacidad sostenida para streaming, escalera de calidad soportada, diagnóstico Wi-Fi, recomendaciones e historial.
 - **Historial**: escaneos anteriores y evolución de la velocidad.
 - **Ajustes**: línea base, catálogo OUI, exportaciones y diagnóstico.
+- **PWA instalable**: manifest, service worker sin caché de `/api`, ventana nativa, permisos de red local/notificaciones/almacenamiento y diagnóstico Wi-Fi.
 
 El panel se llama **Scan WiFi JoshBen** y se ejecuta solo en `127.0.0.1` por defecto.
 
@@ -93,21 +94,20 @@ Se abre `http://127.0.0.1:8765` en el navegador. Opciones:
 .\scanwifi.ps1 ui --db data/scanwifi.db
 ```
 
-### Versión Windows `.exe` (rama `instal_windows`)
+### Versión Windows: PWA nativa e instalador (rama `instal_windows`)
 
-La rama `instal_windows` empaqueta la aplicación como ejecutable de escritorio para Windows 10/11 x64 sin necesidad de instalar Python:
+La rama `instal_windows` incluye dos formas de instalar la aplicación en Windows 10/11 x64 sin necesitar Python instalado:
 
-- Instalador por usuario `.exe` con accesos directos y desinstalador.
-- ZIP portable.
-- Bandeja del sistema, instancia única, puerto libre automático y datos en `%LOCALAPPDATA%\ScanWiFiJoshBen`.
-- Workflow de GitHub Actions que compila, prueba el `.exe` real y publica los artefactos.
+- **Instalador PWA (`instaladorwindows`)**: recomendado y compatible con Smart App Control. Usa el runtime oficial firmado de Python 3.12 y Microsoft Edge para instalar Scan WiFi JoshBen como PWA en ventana nativa, con inicio automático del servicio local, permisos explícitos, iconos, accesos directos y desinstalador.
+- **Instalador `.exe` y ZIP portable (`dist/`)**: para equipos sin Smart App Control; requiere firma de código con un certificado reconocido para equipos con esa política activa.
 
 ```powershell
 git switch instal_windows
-.\scripts\build_windows.ps1
+.\scripts\build_instaladorwindows.ps1
+.\instaladorwindows\Instalar-ScanWiFi.cmd
 ```
 
-Consulta [Guía de la versión Windows](docs/windows-exe.md) para compilación, firma de código y Smart App Control.
+Consulta [Guía del instalador Windows PWA](docs/instalador-windows-pwa.md) y [Guía de la versión Windows `.exe`](docs/windows-exe.md).
 
 ## Flujo recomendado
 
@@ -330,6 +330,7 @@ Documentación adicional:
 - [Guía de uso y CLI](docs/usage-guide.md)
 - [Detección de intrusos](docs/intruder-detection.md)
 - [Desarrollo y pruebas](docs/development.md)
+- [Instalador Windows PWA](docs/instalador-windows-pwa.md)
 - [Versión Windows `.exe`](docs/windows-exe.md)
 
 ## Solución de problemas

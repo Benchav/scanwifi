@@ -1,0 +1,84 @@
+{
+  "id": "/",
+  "name": "Scan WiFi JoshBen",
+  "short_name": "Scan WiFi",
+  "description": "Consola local para auditar tu red Wi-Fi, dispositivos conectados, velocidad y calidad de video.",
+  "lang": "es",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#060d14",
+  "theme_color": "#071018",
+  "categories": ["utilities", "productivity"],
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Resumen de red",
+      "short_name": "Resumen",
+      "description": "Abrir el centro de control de red",
+      "url": "/?view=resumen",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Dispositivos",
+      "short_name": "Dispositivos",
+      "description": "Ver dispositivos conectados",
+      "url": "/?view=dispositivos",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Wi-Fi",
+      "short_name": "Wi-Fi",
+      "description": "Ver estado y análisis Wi-Fi",
+      "url": "/?view=wifi",
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}

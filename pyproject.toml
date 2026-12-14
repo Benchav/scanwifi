@@ -47,7 +47,7 @@ scanwifi = "scanwifi.cli.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-scanwifi = ["web/static/*", "web/static/assets/*"]
+scanwifi = ["web/static/*", "web/static/assets/*", "assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

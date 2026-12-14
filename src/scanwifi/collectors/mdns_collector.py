@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import ipaddress
-from typing import Any
-
-from zeroconf import IPVersion, ServiceStateChange, Zeroconf
-from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo, AsyncZeroconf
+from typing import TYPE_CHECKING, Any
 
 from scanwifi.config import ScanConfig
 from scanwifi.domain.models import HostCandidate, NetworkContext, Signal, SignalType
+
+if TYPE_CHECKING:
+    from zeroconf import ServiceStateChange, Zeroconf
+    from zeroconf.asyncio import AsyncServiceBrowser, AsyncZeroconf
 
 MDNS_SERVICE_TYPES = [
     "_services._dns-sd._udp.local.",
@@ -96,6 +97,13 @@ class MdnsSignalCollector:
         """Listen for mDNS announcements across the active subnet."""
         del hosts
         if not config.enable_mdns:
+            return []
+
+        try:
+            from zeroconf import IPVersion, ServiceStateChange
+            from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo, AsyncZeroconf
+        except (ImportError, OSError):
+            # Extension modules without signature can be blocked by Smart App Control.
             return []
 
         subnet = ipaddress.IPv4Network(context.subnet_cidr, strict=False)

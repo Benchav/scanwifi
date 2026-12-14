@@ -32,8 +32,8 @@ flowchart TD
 | `scanwifi.domain` | Modelos inmutables/tipados y contratos de extension | `src/scanwifi/domain/models.py`, `interfaces.py` |
 | `scanwifi.discovery` | Deteccion de interfaz IPv4, gateway, tabla ARP y barrido de activacion | `src/scanwifi/discovery/active_sweep.py` |
 | `scanwifi.collectors` | Recoleccion independiente de senales por protocolo | `src/scanwifi/collectors/*.py` |
-| `scanwifi.engine` | Reglas declarativas, motor de puntuacion y pipeline | `src/scanwifi/engine/classifier.py`, `pipeline.py` |
-| `scanwifi.storage` | Persistencia de inventario autorizado, historial y speedtests | `src/scanwifi/storage/sqlite_repo.py` |
+| `scanwifi.engine` | Reglas declarativas, motor de puntuacion, ranking de nombres y pipeline | `src/scanwifi/engine/classifier.py`, `naming.py`, `pipeline.py` |
+| `scanwifi.storage` | Persistencia de inventario autorizado, nombres personalizados, historial y speedtests | `src/scanwifi/storage/sqlite_repo.py` |
 | `scanwifi.output` | Tablas de consola y exportadores de reportes | `src/scanwifi/output/renderer.py`, `exporters.py` |
 | `scanwifi.web` | API FastAPI, trabajos en segundo plano, Wi-Fi, trafico y speedtest | `src/scanwifi/web/*.py` |
 | `scanwifi.cli` | Comandos de usuario y gestion de parametros | `src/scanwifi/cli/app.py` |

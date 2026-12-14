@@ -102,6 +102,8 @@ def test_repository_crud_and_reconciliation(tmp_path: Path, monkeypatch) -> None
     )
     assert repo.get_by_mac("a4-83-e7-44-55-66") is not None
     assert len(repo.list_all()) == 1
+    repo.set_device_alias("A4:83:E7:44:55:66", "iPhone de Joshua")
+    assert repo.get_device_alias("A4:83:E7:44:55:66") == "iPhone de Joshua"
 
     orchestrator = ScanOrchestrator(
         repository=repo,
@@ -113,7 +115,7 @@ def test_repository_crud_and_reconciliation(tmp_path: Path, monkeypatch) -> None
     report = asyncio.run(orchestrator.run_scan(config, sort_by=SortField.STATUS))
     assert report.total_devices == 4
     assert report.intruder_count == 1
-    assert report.authorized_count == 2  # local host + iPhone Personal
+    assert report.authorized_count == 2  # local host + iPhone de Joshua
 
     # Intruder must be sorted first under SortField.STATUS
     assert report.devices[0].ip == "192.168.1.99"
@@ -122,7 +124,9 @@ def test_repository_crud_and_reconciliation(tmp_path: Path, monkeypatch) -> None
     # Verify observation lookup by IP and MAC
     last_dev = repo.get_last_device("192.168.1.25")
     assert last_dev is not None
-    assert last_dev.alias == "iPhone Personal"
+    assert last_dev.alias == "iPhone de Joshua"
+    assert last_dev.display_name == "iPhone de Joshua"
+    assert last_dev.name_source == "manual"
 
     # Verify exporters
     json_path = JsonExporter().export(report, tmp_path / "out.json")

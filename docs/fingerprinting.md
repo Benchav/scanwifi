@@ -37,6 +37,22 @@ Evalua puertos de alta senal con tiempos de espera cortos (`0.45s`):
 - `5000`/`5001` (Synology/NAS), `32400` (Plex), `1883` (MQTT) y `548` (AFP): servidores, NAS y domotica.
 - `22` (SSH), `80`/`8080`/`8000`/`8081`/`8888`/`9000` (HTTP) y `443`/`5001`/`8443` (HTTPS): extraccion de banners `Server:` y titulos HTML, incluyendo paneles con certificados autofirmados locales.
 
+## Resolucion de nombres exactos
+
+`DeviceClassifier` recibe nombres desde multiples protocolos y los normaliza antes de mostrarlos:
+
+- **mDNS/Bonjour:** servidor `.local`, instancia del servicio y claves TXT `fn`, `name`, `n`, `nickname`.
+- **SSDP/UPnP:** `friendlyName` de hasta dos descriptores XML por host.
+- **NetBIOS/LLMNR:** nombre de equipo obtenido con reintentos y tiempo de espera ampliado.
+- **SNMP:** `sysName`.
+- **DNS inverso:** PTR del resolver local.
+- **HTTP/HTTPS:** `<title>` del panel web, filtrado contra etiquetas genericas.
+- **Sistema local:** hostname real del equipo que ejecuta el escaneo.
+
+`engine/naming.py` puntua cada candidato, elimina duplicados, descarta etiquetas genericas (`WPS Access Point`, `Unspecified`, `Iniciar sesion`, MAC, UUID) y conserva el nombre tecnico por separado del nombre visible.
+
+Los nombres que el usuario escribe en la ficha se guardan en `device_names` (independiente de `known_devices`) y tienen prioridad absoluta. Esto permite identificar con un nombre exacto a telefonos u otros equipos que no publican ningun nombre en la red.
+
 ## Sistema de puntuacion (Scoring)
 
 `DeviceClassifier` acumula pesos por `OSFamily` y `DeviceCategory` a partir de todas las senales y registra cada contribucion en `DeviceProfile.evidence`:

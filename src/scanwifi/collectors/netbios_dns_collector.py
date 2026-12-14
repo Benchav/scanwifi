@@ -188,11 +188,22 @@ class NetbiosDnsCollector:
 
         semaphore = asyncio.Semaphore(config.probe_concurrency)
         signals: list[Signal] = []
+        attempts = 1 if config.fast_mode else 2
+        direct_timeout = 0.4 if config.fast_mode else 0.55
 
         async def inspect_host(host: HostCandidate) -> None:
             ip = host.ip
             async with semaphore:
-                nb_name, workgroup = await asyncio.to_thread(_query_nbstat_sync, ip)
+                nb_name: str | None = None
+                workgroup: str | None = None
+                for _ in range(attempts):
+                    nb_name, workgroup = await asyncio.to_thread(
+                        _query_nbstat_sync,
+                        ip,
+                        direct_timeout,
+                    )
+                    if nb_name or workgroup:
+                        break
                 if nb_name:
                     signals.append(
                         Signal(
@@ -214,7 +225,16 @@ class NetbiosDnsCollector:
                     )
 
                 # Direct LLMNR (5355) and unicast mDNS (5353) PTR queries
-                llmnr_name = await asyncio.to_thread(_query_unicast_ptr_sync, ip, 5355)
+                llmnr_name: str | None = None
+                for _ in range(attempts):
+                    llmnr_name = await asyncio.to_thread(
+                        _query_unicast_ptr_sync,
+                        ip,
+                        5355,
+                        direct_timeout,
+                    )
+                    if llmnr_name:
+                        break
                 if llmnr_name:
                     signals.append(
                         Signal(
@@ -225,7 +245,16 @@ class NetbiosDnsCollector:
                         )
                     )
 
-                mdns_ptr_name = await asyncio.to_thread(_query_unicast_ptr_sync, ip, 5353)
+                mdns_ptr_name: str | None = None
+                for _ in range(attempts):
+                    mdns_ptr_name = await asyncio.to_thread(
+                        _query_unicast_ptr_sync,
+                        ip,
+                        5353,
+                        direct_timeout,
+                    )
+                    if mdns_ptr_name:
+                        break
                 if mdns_ptr_name:
                     signals.append(
                         Signal(

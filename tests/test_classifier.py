@@ -30,6 +30,8 @@ def test_classify_iphone_with_randomized_mac() -> None:
     assert profile.brand == "Apple"
     assert profile.model == "iPhone 14 Pro (iPhone15,2)"
     assert profile.hostname == "iPhone-de-Ana"
+    assert profile.display_name == "iPhone-de-Ana"
+    assert profile.name_source == "mdns"
     assert profile.confidence == ConfidenceLevel.HIGH
 
 
@@ -141,6 +143,8 @@ def test_classify_rca_roku_tv_with_airplay_not_ios() -> None:
     assert profile.brand == "RCA"
     assert profile.model == "LD08X (Roku)"
     assert profile.hostname == "ChavLau"
+    assert profile.display_name == "ChavLau"
+    assert profile.name_source == "mdns"
 
 
 def test_classify_samsung_oui_and_randomized_mobile() -> None:

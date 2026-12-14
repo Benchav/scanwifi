@@ -75,6 +75,14 @@ class TrustRepository(Protocol):
         """Delete a trust record by MAC address."""
         ...
 
+    def set_device_alias(self, mac: str, alias: str, source: str = "manual") -> str:
+        """Persist a custom name independently from the trust baseline."""
+        ...
+
+    def get_device_alias(self, mac: str) -> str | None:
+        """Return the custom name assigned to a MAC address."""
+        ...
+
     def record_scan(self, report: ScanReport) -> None:
         """Persist scan summary and per-device observation history."""
         ...

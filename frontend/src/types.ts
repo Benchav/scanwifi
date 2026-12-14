@@ -24,6 +24,12 @@ export interface NetworkSignal {
   metadata: Record<string, unknown>;
 }
 
+export interface NameCandidate {
+  value: string;
+  source: string;
+  weight: number;
+}
+
 export interface DeviceProfile {
   ip: string;
   mac: string | null;
@@ -31,6 +37,8 @@ export interface DeviceProfile {
   is_gateway: boolean;
   is_local_host: boolean;
   hostname: string | null;
+  display_name: string | null;
+  name_source: string | null;
   alias: string | null;
   owner: string | null;
   os_family: string;
@@ -46,6 +54,7 @@ export interface DeviceProfile {
   fingerprint_id: string | null;
   evidence: EvidenceItem[];
   raw_signals: NetworkSignal[];
+  name_candidates: NameCandidate[];
   first_seen: string | null;
   last_seen: string | null;
   is_new: boolean;

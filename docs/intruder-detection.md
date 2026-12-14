@@ -36,8 +36,9 @@ El estado se recalcula contra el inventario actual cada vez que se consulta un r
 
 ## Esquema de base de datos SQLite
 
-`SqliteTrustRepository` mantiene cuatro tablas en `data/scanwifi.db`:
+`SqliteTrustRepository` mantiene cinco tablas en `data/scanwifi.db`:
 - `known_devices`: inventario autorizado (`mac`, `alias`, `owner`, `expected_category`, `expected_os`, `trusted`, `fingerprint_id`, `last_ip`, `first_seen`, `last_seen`).
+- `device_names`: nombres exactos asignados por el usuario, independientes del estado de confianza.
 - `scan_runs`: bitacora historica de auditorias ejecutadas (`scan_id`, timestamps, duracion, subred, totales, autorizados, sospechosos, intrusos, `network_json` y `report_json`).
 - `device_observations`: instantanea JSON completa (`DeviceProfile`) por host y ejecucion, utilizada por `scanwifi inspect` y para reconstruir reportes antiguos.
 - `speed_tests`: historial de mediciones de bajada, subida, ping, jitter, ISP, servidor e IP publica.

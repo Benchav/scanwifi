@@ -65,6 +65,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ alias: alias || null, trusted }),
     }),
+  saveDeviceAlias: (identifier: string, alias: string) =>
+    request<ActionResponse>(`/devices/${encodeURIComponent(identifier)}/alias`, {
+      method: "PUT",
+      body: JSON.stringify({ alias }),
+    }),
   blockDevice: (identifier: string) =>
     request<ActionResponse>(`/devices/${encodeURIComponent(identifier)}/block`, {
       method: "POST",

@@ -337,6 +337,7 @@ export default function App() {
         busyAction={dashboard.busyAction}
         onClose={() => setSelectedIdentifier(null)}
         onAuthorize={(identifier, alias) => void dashboard.authorizeDevice(identifier, alias)}
+        onSaveAlias={(identifier, alias) => void dashboard.saveDeviceAlias(identifier, alias)}
         onBlock={(identifier) => void dashboard.blockDevice(identifier)}
         onRemove={(identifier) => {
           void dashboard.removeDevice(identifier);

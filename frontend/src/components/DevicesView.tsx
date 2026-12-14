@@ -1,4 +1,4 @@
-import { Download, ShieldCheck, ShieldAlert, ShieldQuestion, UserCheck } from "lucide-react";
+import { Download, ShieldCheck, ShieldAlert, ShieldQuestion, Tag, UserCheck } from "lucide-react";
 import { api } from "../api";
 import type { ScanReport } from "../types";
 import { DeviceTable } from "./DeviceTable";
@@ -13,6 +13,11 @@ interface DevicesViewProps {
 export function DevicesView({ report, busyAction, onSelect, onCreateBaseline }: DevicesViewProps) {
   const devices = report?.devices ?? [];
   const unverified = devices.filter((device) => device.trust_status === "SIN VALIDAR").length;
+  const unnamed = devices.filter((device) => {
+    if (device.display_name || device.hostname) return false;
+    const alias = device.alias?.trim().toLowerCase() ?? "";
+    return !alias || alias.startsWith("dispositivo ");
+  }).length;
   const stats = [
     {
       label: "Autorizados",
@@ -68,6 +73,19 @@ export function DevicesView({ report, busyAction, onSelect, onCreateBaseline }: 
           </div>
         </div>
       </div>
+
+      {unnamed > 0 && (
+        <div className="info-banner">
+          <Tag size={17} />
+          <div>
+            <strong>{unnamed} dispositivo(s) no publican un nombre de red.</strong>
+            <span>
+              Abre cada ficha y usa “Guardar nombre” para asignarles un nombre exacto. Se
+              conservará en los próximos escaneos.
+            </span>
+          </div>
+        </div>
+      )}
 
       <DeviceTable
         devices={devices}

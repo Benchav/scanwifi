@@ -420,6 +420,12 @@ export function useDashboard() {
     [applyReportAction],
   );
 
+  const saveDeviceAlias = useCallback(
+    (identifier: string, alias: string) =>
+      applyReportAction(`name:${identifier}`, () => api.saveDeviceAlias(identifier, alias)),
+    [applyReportAction],
+  );
+
   const blockDevice = useCallback(
     (identifier: string) =>
       applyReportAction(`block:${identifier}`, () => api.blockDevice(identifier)),
@@ -496,6 +502,7 @@ export function useDashboard() {
     startSpeedTest,
     cancelSpeedTest,
     authorizeDevice,
+    saveDeviceAlias,
     blockDevice,
     removeDevice,
     createBaseline,

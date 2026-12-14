@@ -19,6 +19,9 @@ Combina un motor Python asíncrono (ARP, ICMP, TCP, mDNS, SSDP/UPnP, WSD, NetBIO
   - Puertos TCP de alta señal, banners SSH/HTTP y títulos de paneles web.
   - TTL y base OUI IEEE/Wireshark.
 - Clasificación de SO (`Android`, `iOS`, `Windows`, `Linux`, `macOS`, `Embebido/RTOS`) y tipo de dispositivo.
+- Resolución de nombres exactos desde mDNS/Bonjour, SSDP/UPnP, NetBIOS, LLMNR, SNMP, DNS inverso, hostname local y títulos HTTP.
+- Filtro de nombres genéricos (`WPS Access Point`, `Unspecified`, `Iniciar sesión`, MAC/UUID) para no mostrar etiquetas inútiles.
+- Nombre personalizado persistente por MAC para equipos que no publican su nombre, independiente de la autorización.
 - Confianza ponderada con evidencia auditable para cada clasificación.
 - Detección de MAC aleatoria/privada, conflictos y dispositivos nuevos.
 - Inventario de confianza SQLite: autorizar, bloquear y crear línea base.
@@ -86,6 +89,24 @@ Se abre `http://127.0.0.1:8765` en el navegador. Opciones:
 5. Pulsa **Test de velocidad** para medir tu conexión.
 6. A partir de ese momento, cualquier MAC nueva se marcará como `INTRUSO`.
 
+## Nombres de dispositivos
+
+El panel intenta obtener el nombre real desde todas las fuentes disponibles:
+
+| Fuente | Ejemplo | Prioridad |
+| :--- | :--- | :--- |
+| mDNS / Bonjour | `ChavLau`, `Sala de estar`, `TV Box Sala` | Muy alta |
+| SSDP / UPnP | `CHITA3`, `[LG] webOS TV` | Alta |
+| SNMP | `sysName` del router, NAS o impresora | Alta |
+| NetBIOS / LLMNR | `TIC-MCHAVEZ`, `DESKTOP-CASA` | Alta |
+| DNS inverso | `JB`, `iPhone-de-Ana` | Media |
+| Título HTTP local | Panel de router, impresora o NAS | Media |
+| Nombre personalizado | El que escribas en la ficha | Máxima |
+
+Los nombres genéricos como `WPS Access Point`, `Unspecified`, `Iniciar sesión`, direcciones MAC o UUID se descartan automáticamente.
+
+Si un dispositivo no publica su nombre —frecuente en teléfonos con MAC privada— la ficha mostrará **“El dispositivo no expone su nombre”**. Escribe un nombre exacto y pulsa **Guardar nombre**: se guarda por MAC y aparecerá en todos los escaneos futuros.
+
 ## Modos de escaneo
 
 | Modo | Uso | Comportamiento |
@@ -104,6 +125,7 @@ Se abre `http://127.0.0.1:8765` en el navegador. Opciones:
 | Ver intrusos | `.\scanwifi.ps1 scan --intruders` | `scanwifi scan --intruders` |
 | Crear línea base | `.\scanwifi.ps1 baseline` | `scanwifi baseline` |
 | Autorizar dispositivo | `.\scanwifi.ps1 trust 192.168.1.25 --alias "TV Sala"` | `scanwifi trust ...` |
+| Asignar nombre exacto | `.\scanwifi.ps1 name 192.168.1.25 "TV Sala"` | `scanwifi name ...` |
 | Inspeccionar evidencia | `.\scanwifi.ps1 inspect 192.168.1.25` | `scanwifi inspect 192.168.1.25` |
 | Monitoreo continuo | `.\scanwifi.ps1 watch --interval 60` | `scanwifi watch --interval 60` |
 | Exportar reporte | `.\scanwifi.ps1 scan --export reporte.csv` | `scanwifi scan --export reporte.csv` |
@@ -119,7 +141,7 @@ La API se sirve en `http://127.0.0.1:8765/api` y la documentación interactiva e
 | Red | `GET /api/network`, `GET /api/wifi`, `GET /api/network/traffic` |
 | Escaneo | `POST /api/scan`, `GET /api/scan/{id}`, `GET /api/scan/{id}/events`, `POST /api/scan/{id}/cancel` |
 | Reportes | `GET /api/scans/latest`, `GET /api/scans`, `GET /api/scans/{id}` |
-| Dispositivos | `GET /api/devices/{ip_o_mac}`, `POST /api/devices/{id}/trust`, `POST /api/devices/{id}/block`, `DELETE /api/devices/{id}` |
+| Dispositivos | `GET /api/devices/{ip_o_mac}`, `POST /api/devices/{id}/trust`, `PUT /api/devices/{id}/alias`, `POST /api/devices/{id}/block`, `DELETE /api/devices/{id}` |
 | Inventario | `POST /api/baseline` |
 | Velocidad | `POST /api/speedtest`, `GET /api/speedtest/{id}`, `GET /api/speedtest/{id}/events`, `GET /api/speedtest/latest`, `GET /api/speedtest/history` |
 | Exportación | `GET /api/export?format=csv\|json\|md` |

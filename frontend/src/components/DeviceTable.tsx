@@ -22,6 +22,7 @@ import {
   confidenceClass,
   connectionSummary,
   deviceName,
+  nameSourceLabel,
   sortDevices,
   trustClass,
   trustLabel,
@@ -199,9 +200,14 @@ export function DeviceTable({ devices, onSelect, compact = false }: DeviceTableP
                       <div>
                         <strong>{deviceName(device)}</strong>
                         <span>
-                          {device.is_gateway
-                            ? "Puerta de enlace"
-                            : device.hostname ?? device.connection_type ?? "Equipo de red"}
+                          {device.hostname && device.hostname !== deviceName(device)
+                            ? device.hostname
+                            : device.connection_type ?? "Equipo de red"}
+                          {device.name_source && (
+                            <em className="name-source-chip">
+                              {nameSourceLabel(device.name_source)}
+                            </em>
+                          )}
                           {device.is_new && <em className="new-chip">Nuevo</em>}
                         </span>
                       </div>

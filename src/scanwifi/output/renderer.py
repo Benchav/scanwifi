@@ -93,10 +93,13 @@ def render_scan_report(
             mac_display = f"{dev.mac}*"
 
         name_parts = []
-        if dev.alias:
-            name_parts.append(f"[bold]{dev.alias}[/bold]")
-        if dev.hostname and dev.hostname != dev.alias:
+        primary_name = dev.alias or dev.display_name
+        if primary_name:
+            name_parts.append(f"[bold]{primary_name}[/bold]")
+        if dev.hostname and dev.hostname != primary_name:
             name_parts.append(dev.hostname)
+        if dev.display_name and dev.display_name not in (primary_name, dev.hostname):
+            name_parts.append(dev.display_name)
         name_display = " / ".join(name_parts) if name_parts else "-"
 
         brand_model_parts = [p for p in (dev.brand, dev.model) if p]
@@ -146,8 +149,9 @@ def render_device_inspection(console: Console, dev: DeviceProfile) -> None:
         f"- {dev.trust_note or ''}\n"
         f"OS: [bold]{dev.os_family.value}[/bold] | Tipo: [bold]{dev.category.value}[/bold] | "
         f"Marca: [bold]{dev.brand or 'N/D'}[/bold] | Modelo: [bold]{dev.model or 'N/D'}[/bold]\n"
-        f"Hostname: {dev.hostname or 'N/D'} | Alias: {dev.alias or 'N/D'} | "
-        f"Huella L7: {dev.fingerprint_id or 'N/D'}\n"
+        f"Nombre detectado: [bold]{dev.display_name or 'No expuesto'}[/bold] "
+        f"({dev.name_source or 'sin fuente'}) | Hostname: {dev.hostname or 'N/D'}\n"
+        f"Alias: {dev.alias or 'N/D'} | Huella L7: {dev.fingerprint_id or 'N/D'}\n"
         f"Puertos abiertos: {', '.join(str(p) for p in dev.open_ports) or 'Ninguno detectado'}"
     )
     console.print(Panel(header, title=f"Inspeccion de Dispositivo {dev.ip}", expand=False))

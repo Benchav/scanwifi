@@ -61,6 +61,10 @@ def parse_upnp_xml(xml_text: str) -> dict[str, str]:
         "modelnumber": "model_number",
         "devicetype": "device_type",
         "udn": "udn",
+        "serialnumber": "serial_number",
+        "presentationurl": "presentation_url",
+        "manufacturerurl": "manufacturer_url",
+        "modeldescription": "model_description",
     }
     for elem in root.iter():
         tag = elem.tag.split("}")[-1].lower()
@@ -161,13 +165,16 @@ class SsdpSignalCollector:
         async with httpx.AsyncClient(timeout=1.5, verify=False) as client:
             tasks = []
             for ip, urls in locations_by_ip.items():
-                first_url = sorted(urls)[0]
-                tasks.append(self._fetch_descriptor(client, ip, first_url))
+                for url in sorted(urls)[:2]:
+                    tasks.append(self._fetch_descriptor(client, ip, url))
             fetched = await asyncio.gather(*tasks)
             for item_signals in fetched:
                 signals.extend(item_signals)
 
-        return signals
+        unique: dict[tuple[str, str, str], Signal] = {}
+        for signal in signals:
+            unique[(signal.ip, signal.key, signal.value)] = signal
+        return list(unique.values())
 
     async def _fetch_descriptor(
         self,

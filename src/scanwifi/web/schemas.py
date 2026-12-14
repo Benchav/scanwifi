@@ -120,6 +120,12 @@ class TrustRequest(BaseModel):
     trusted: bool = True
 
 
+class NameRequest(BaseModel):
+    """Custom exact name for a device, independent from trust state."""
+
+    alias: str = Field(min_length=1, max_length=80)
+
+
 class BaselineRequest(BaseModel):
     """Create a baseline from all devices in the latest scan."""
 

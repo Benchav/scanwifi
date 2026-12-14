@@ -1876,6 +1876,131 @@ a {
   vertical-align: 1px;
 }
 
+.name-source-chip {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(56, 217, 255, 0.08);
+  color: #8fd7ea;
+  font-size: 0.55rem;
+  font-style: normal;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  vertical-align: 1px;
+}
+
+.name-card {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 217, 255, 0.12);
+  background: linear-gradient(135deg, rgba(56, 217, 255, 0.07), rgba(4, 12, 19, 0.3));
+}
+
+.name-card__main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.name-card__label,
+.name-card__technical span {
+  color: var(--muted-2);
+  font-size: 0.59rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.name-card__main strong {
+  font-size: 0.95rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.name-card__main em {
+  color: var(--cyan);
+  font-size: 0.62rem;
+  font-style: normal;
+}
+
+.name-card__technical {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  max-width: 48%;
+  padding-left: 12px;
+  border-left: 1px solid rgba(56, 217, 255, 0.12);
+}
+
+.name-card__technical strong {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 0.67rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name-sources {
+  margin-top: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(123, 177, 208, 0.07);
+  background: rgba(4, 12, 19, 0.24);
+}
+
+.name-sources summary {
+  color: var(--muted);
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.name-sources__list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.name-sources__list > div {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: rgba(123, 177, 208, 0.04);
+}
+
+.name-sources__list strong {
+  font-size: 0.67rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.name-sources__list span {
+  color: var(--muted-2);
+  font-size: 0.58rem;
+}
+
+.name-sources__list em {
+  color: var(--green);
+  font-size: 0.58rem;
+  font-style: normal;
+}
+
+.name-hint {
+  margin-top: 8px;
+  color: var(--amber);
+  font-size: 0.67rem;
+}
+
 .mono-cell {
   display: flex;
   flex-direction: column;
@@ -2291,6 +2416,39 @@ a {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.info-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(56, 217, 255, 0.16);
+  background: linear-gradient(135deg, rgba(56, 217, 255, 0.07), rgba(4, 12, 19, 0.3));
+  color: var(--cyan);
+}
+
+.info-banner svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.info-banner > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.info-banner strong {
+  color: var(--text);
+  font-size: 0.76rem;
+}
+
+.info-banner span {
+  color: var(--muted);
+  font-size: 0.69rem;
+  line-height: 1.5;
 }
 
 .export-menu {

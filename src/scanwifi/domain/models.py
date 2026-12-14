@@ -120,6 +120,14 @@ class EvidenceItem(BaseModel):
     weight: int = 0
 
 
+class NameCandidate(BaseModel):
+    """A name discovered from a specific protocol, ranked by usefulness."""
+
+    value: str
+    source: str
+    weight: int = 0
+
+
 class DeviceProfile(BaseModel):
     """Classified device entry combining network identity, fingerprint, and trust status."""
 
@@ -129,6 +137,8 @@ class DeviceProfile(BaseModel):
     is_gateway: bool = False
     is_local_host: bool = False
     hostname: str | None = None
+    display_name: str | None = None
+    name_source: str | None = None
     alias: str | None = None
     owner: str | None = None
     os_family: OSFamily = OSFamily.UNKNOWN
@@ -144,6 +154,7 @@ class DeviceProfile(BaseModel):
     fingerprint_id: str | None = None
     evidence: list[EvidenceItem] = Field(default_factory=list)
     raw_signals: list[Signal] = Field(default_factory=list)
+    name_candidates: list[NameCandidate] = Field(default_factory=list)
     first_seen: datetime | None = None
     last_seen: datetime | None = None
     is_new: bool = False

@@ -243,6 +243,22 @@ class HybridDiscoveryProvider:
             merged_macs.setdefault(ip, mac)
         discovered_ips.update(late_arp_map.keys())
 
+        # A final SendARP pass catches devices that were woken by the ICMP/TCP burst
+        # but had not populated the Windows neighbour cache during the first pass.
+        if is_windows and config.deep_sweep:
+            unresolved = [
+                ip for ip in hosts_to_scan if ip not in merged_macs and ip != context.local_ip
+            ]
+            if unresolved:
+                final_arp_map = await _send_arp_sweep_windows(
+                    unresolved,
+                    local_ip=context.local_ip,
+                    already_known=set(),
+                )
+                for ip, mac in final_arp_map.items():
+                    merged_macs.setdefault(ip, mac)
+                    discovered_ips.add(ip)
+
         async def probe_ttl(ip: str) -> None:
             if ip == context.local_ip or ip in ttl_map:
                 return

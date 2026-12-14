@@ -32,7 +32,11 @@ from scanwifi.domain.models import (
     SpeedTestResult,
     TrustRecord,
 )
-from scanwifi.engine.pipeline import reconcile_profile_trust, recount_report
+from scanwifi.engine.pipeline import (
+    apply_manual_alias,
+    reconcile_profile_trust,
+    recount_report,
+)
 from scanwifi.output.exporters import CsvExporter, JsonExporter, MarkdownExporter
 from scanwifi.storage.sqlite_repo import SqliteTrustRepository
 from scanwifi.web.jobs import (
@@ -46,6 +50,7 @@ from scanwifi.web.schemas import (
     ActionResponse,
     BaselineRequest,
     JobEvent,
+    NameRequest,
     NetworkOverview,
     ScanJobResponse,
     ScanRequest,
@@ -145,6 +150,7 @@ def _enrich_report(
     config = ScanConfig(db_path=repository.db_path)
     has_baseline = len(repository.list_all()) > 0
     for device in enriched.devices:
+        apply_manual_alias(device, repository)
         reconcile_profile_trust(device, repository, config, has_baseline)
         if device.is_local_host:
             if wifi is not None and wifi.connected:
@@ -157,6 +163,9 @@ def _enrich_report(
                 device.connection_type = "Ethernet"
         elif device.is_gateway:
             device.connection_type = "Router/AP"
+            if not device.display_name:
+                device.display_name = "Router principal"
+                device.name_source = "gateway"
         elif device.connection_type is None:
             device.connection_type = "LAN"
     return recount_report(enriched)
@@ -461,7 +470,7 @@ def create_app(
                 detail="No se pudo resolver una MAC valida para este dispositivo.",
             )
         now = datetime.now(UTC)
-        alias = payload.alias or device.alias or device.hostname
+        alias = payload.alias or device.alias or device.display_name or device.hostname
         if not alias:
             alias = f"{device.brand} {device.category.value}".strip() if device.brand else ""
         if not alias:
@@ -485,10 +494,40 @@ def create_app(
             first_seen=existing.first_seen if existing else (device.first_seen or now),
             last_seen=now,
         )
+        if payload.alias:
+            await asyncio.to_thread(repository.set_device_alias, mac, payload.alias)
         await asyncio.to_thread(repository.upsert, record)
         updated = await asyncio.to_thread(_latest_report, request, repository)
         message = "Dispositivo autorizado" if payload.trusted else "Dispositivo bloqueado"
         return ActionResponse(ok=True, message=message, report=updated)
+
+    @app.put("/api/devices/{identifier}/alias", response_model=ActionResponse)
+    async def rename_device(
+        identifier: str,
+        payload: NameRequest,
+        request: Request,
+    ) -> ActionResponse:
+        repository = _repo(request)
+        report = await asyncio.to_thread(_latest_report, request, repository)
+        device = await asyncio.to_thread(_resolve_device, report, repository, identifier)
+        if device is None:
+            raise HTTPException(status_code=404, detail="Dispositivo no encontrado.")
+        mac = normalize_mac(device.mac or identifier)
+        if not mac:
+            raise HTTPException(
+                status_code=400,
+                detail="No se pudo resolver una MAC valida para este dispositivo.",
+            )
+        try:
+            saved = await asyncio.to_thread(repository.set_device_alias, mac, payload.alias)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        updated = await asyncio.to_thread(_latest_report, request, repository)
+        return ActionResponse(
+            ok=True,
+            message=f"Nombre guardado: {saved}",
+            report=updated,
+        )
 
     @app.post("/api/devices/{identifier}/block", response_model=ActionResponse)
     async def block_device(identifier: str, request: Request) -> ActionResponse:
@@ -538,7 +577,7 @@ def create_app(
             existing = repository.get_by_mac(mac)
             if existing is not None and not existing.trusted:
                 continue
-            alias = device.alias or device.hostname or (
+            alias = device.alias or device.display_name or device.hostname or (
                 f"{device.brand} {device.category.value}".strip()
                 if device.brand
                 else f"Dispositivo {device.ip}"

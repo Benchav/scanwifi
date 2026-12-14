@@ -223,6 +223,37 @@ def untrust(
 
 
 @app.command()
+def name(
+    target: Annotated[
+        str,
+        typer.Argument(help="IP o MAC del dispositivo a nombrar."),
+    ],
+    alias: Annotated[
+        str,
+        typer.Argument(help="Nombre exacto visible para el dispositivo."),
+    ],
+    db_path: DbPathOpt = Path("data/scanwifi.db"),
+) -> None:
+    """Asigna un nombre exacto persistente a un dispositivo detectado."""
+    repo = SqliteTrustRepository(db_path)
+    repo.initialize()
+    observed = repo.get_last_device(target)
+    mac = normalize_mac(target) or (observed.mac if observed else None)
+    if not mac:
+        console.print(
+            "[red]No se pudo resolver una MAC. Ejecuta `scanwifi scan` primero "
+            "o indica la MAC directamente.[/red]"
+        )
+        raise typer.Exit(code=1)
+    try:
+        saved = repo.set_device_alias(mac, alias)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(code=1) from exc
+    console.print(f"[green]Nombre guardado:[/green] {saved} ({mac})")
+
+
+@app.command()
 def baseline(
     subnet: Annotated[
         str | None,

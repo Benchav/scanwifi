@@ -14,10 +14,12 @@ from scanwifi.domain.models import (
     DeviceProfile,
     EvidenceItem,
     HostCandidate,
+    NameCandidate,
     OSFamily,
     Signal,
     SignalType,
 )
+from scanwifi.engine.naming import clean_name, is_generic_name, select_display_name
 from scanwifi.engine.rules import (
     KEYWORD_RULES,
     PORT_SIGNATURES,
@@ -95,15 +97,25 @@ class DeviceClassifier:
                 record_evidence(source, detail, weight)
 
         hostname_candidates: list[tuple[int, str]] = []
+        name_candidates: list[NameCandidate] = []
         brand_candidates: list[tuple[int, str]] = []
         model_candidates: list[tuple[int, str]] = []
+
+        def add_name(value: str | None, weight: int, source: str) -> None:
+            cleaned = clean_name(value)
+            if not cleaned:
+                return
+            hostname_candidates.append((weight, cleaned))
+            name_candidates.append(
+                NameCandidate(value=cleaned, source=source, weight=weight)
+            )
 
         if host.is_local_host:
             local_os, local_host, local_brand, local_model = _read_local_hardware_info()
             add_os(local_os, 95, "local_system", f"Sistema operativo local: {local_os.value}")
             add_cat(DeviceCategory.PC_LAPTOP, 85, "local_system", "Equipo local de ejecucion")
             if local_host:
-                hostname_candidates.append((100, local_host))
+                add_name(local_host, 100, "local")
             if local_brand:
                 brand_candidates.append((100, local_brand))
             if local_model:
@@ -166,9 +178,9 @@ class DeviceClassifier:
                         add_os(OSFamily.EMBEDDED, 65, "mdns", "Firmware ESPHome IoT")
                         add_cat(DeviceCategory.IOT, 80, "mdns", "Dispositivo domotico ESPHome")
                 elif sig.key == "hostname":
-                    hostname_candidates.append((92, sig.value))
+                    add_name(sig.value, 86, "mdns")
                 elif sig.key == "friendly_name":
-                    hostname_candidates.append((94, sig.value))
+                    add_name(sig.value, 98, "mdns")
                 elif sig.key == "manufacturer":
                     display_brand = shorten_vendor_display(sig.value)
                     brand_candidates.append((90, display_brand))
@@ -212,7 +224,7 @@ class DeviceClassifier:
                 elif sig.key == "model_number" and not model_candidates:
                     model_candidates.append((70, sig.value))
                 elif sig.key == "friendly_name":
-                    hostname_candidates.append((75, sig.value))
+                    add_name(sig.value, 94, "ssdp")
                 elif sig.key == "udn":
                     udn_hint = sig.value
                 elif sig.key == "device_type":
@@ -250,25 +262,25 @@ class DeviceClassifier:
 
             elif sig.source == SignalType.NETBIOS:
                 if sig.key == "hostname":
-                    hostname_candidates.append((95, sig.value))
+                    add_name(sig.value, 90, "netbios")
                     add_os(OSFamily.WINDOWS, 45, "netbios", f"Nombre NetBIOS: {sig.value}")
                     add_cat(DeviceCategory.PC_LAPTOP, 35, "netbios", "Responde NetBIOS NBSTAT")
 
             elif sig.source == SignalType.LLMNR:
                 if sig.key == "hostname":
-                    hostname_candidates.append((93, sig.value))
+                    add_name(sig.value, 88, "llmnr")
                     add_os(OSFamily.WINDOWS, 35, "llmnr", f"Nombre LLMNR: {sig.value}")
 
             elif sig.source == SignalType.SNMP:
                 if sig.key == "hostname":
-                    hostname_candidates.append((94, sig.value))
+                    add_name(sig.value, 92, "snmp")
                 elif sig.key == "sys_descr":
                     services.add(sig.value)
                     record_evidence("snmp", f"sysDescr: {sig.value}", 50)
 
             elif sig.source == SignalType.RDNS:
                 if sig.key == "hostname":
-                    hostname_candidates.append((60, sig.value))
+                    add_name(sig.value, 60, "rdns")
 
             elif sig.source == SignalType.PORT_BANNER:
                 if sig.key == "open_port":
@@ -280,6 +292,8 @@ class DeviceClassifier:
                         add_cat(p_cat, p_cat_w, "ports", desc)
                 elif sig.key.startswith(("banner_", "http_title_")):
                     services.add(sig.value)
+                    if sig.key.startswith("http_title_"):
+                        add_name(sig.value, 72, "http")
                     lower_b = sig.value.lower()
                     if "ubuntu" in lower_b or "debian" in lower_b or "openssh" in lower_b:
                         add_os(OSFamily.LINUX, 40, "banner", f"Banner SSH/HTTP: {sig.value}")
@@ -298,8 +312,13 @@ class DeviceClassifier:
                         f"TTL={ttl_hint} (patron equipo de red ~255)",
                     )
 
+        display_name, name_source, ranked_names = select_display_name(name_candidates)
         if hostname_candidates:
-            hostname = sorted(hostname_candidates, key=lambda x: x[0], reverse=True)[0][1]
+            ordered_names = sorted(hostname_candidates, key=lambda x: x[0], reverse=True)
+            hostname = next(
+                (value for _, value in ordered_names if not is_generic_name(value)),
+                None,
+            )
         if brand_candidates:
             brand = sorted(brand_candidates, key=lambda x: x[0], reverse=True)[0][1]
         if model_candidates:
@@ -392,6 +411,8 @@ class DeviceClassifier:
             is_gateway=host.is_gateway,
             is_local_host=host.is_local_host,
             hostname=hostname,
+            display_name=display_name,
+            name_source=name_source,
             os_family=best_os,
             category=best_cat,
             brand=brand,
@@ -403,6 +424,7 @@ class DeviceClassifier:
             fingerprint_id=fingerprint_id,
             evidence=evidence,
             raw_signals=signals,
+            name_candidates=ranked_names,
         )
 
 

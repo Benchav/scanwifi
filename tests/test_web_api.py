@@ -137,6 +137,20 @@ def test_dashboard_api_trust_baseline_and_export(tmp_path: Path, monkeypatch) ->
         assert phone_after["trust_status"] == "AUTORIZADO"
         assert phone_after["alias"] == "iPhone de prueba"
 
+        renamed = client.put(
+            "/api/devices/A4:83:E7:44:55:66/alias",
+            json={"alias": "iPhone de Joshua"},
+        )
+        assert renamed.status_code == 200
+        renamed_phone = next(
+            device
+            for device in renamed.json()["report"]["devices"]
+            if device["ip"] == "192.168.1.25"
+        )
+        assert renamed_phone["display_name"] == "iPhone de Joshua"
+        assert renamed_phone["name_source"] == "manual"
+        assert repository.get_device_alias("A4:83:E7:44:55:66") == "iPhone de Joshua"
+
         blocked = client.post("/api/devices/AA:BB:CC:DD:EE:01/block")
         assert blocked.status_code == 200
 
@@ -159,6 +173,7 @@ def test_dashboard_api_trust_baseline_and_export(tmp_path: Path, monkeypatch) ->
         removed = client.delete("/api/devices/A4:83:E7:44:55:66")
         assert removed.status_code == 200
         assert repository.get_by_mac("A4:83:E7:44:55:66") is None
+        assert repository.get_device_alias("A4:83:E7:44:55:66") is None
 
 
 def test_repository_migrates_legacy_schema(tmp_path: Path) -> None:

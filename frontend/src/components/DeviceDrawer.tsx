@@ -4,10 +4,10 @@ import {
   Clock3,
   Cpu,
   Fingerprint,
-  Globe2,
   Network,
   ShieldCheck,
   ShieldQuestion,
+  Tag,
   Trash2,
   X,
 } from "lucide-react";
@@ -20,6 +20,7 @@ import {
   deviceName,
   formatDateTime,
   formatRelative,
+  nameSourceLabel,
   trustClass,
   trustLabel,
 } from "../utils";
@@ -30,6 +31,7 @@ interface DeviceDrawerProps {
   busyAction: string | null;
   onClose: () => void;
   onAuthorize: (identifier: string, alias?: string) => void;
+  onSaveAlias: (identifier: string, alias: string) => void;
   onBlock: (identifier: string) => void;
   onRemove: (identifier: string) => void;
 }
@@ -39,13 +41,14 @@ export function DeviceDrawer({
   busyAction,
   onClose,
   onAuthorize,
+  onSaveAlias,
   onBlock,
   onRemove,
 }: DeviceDrawerProps) {
   const [alias, setAlias] = useState("");
 
   useEffect(() => {
-    setAlias(device?.alias ?? device?.hostname ?? "");
+    setAlias(device?.alias ?? device?.display_name ?? device?.hostname ?? "");
   }, [device]);
 
   useEffect(() => {
@@ -60,6 +63,7 @@ export function DeviceDrawer({
   const identifier = device.mac ?? device.ip;
   const busy = busyAction !== null;
   const authorizing = busyAction === `trust:${identifier}`;
+  const savingName = busyAction === `name:${identifier}`;
   const blocking = busyAction === `block:${identifier}`;
   const removing = busyAction === `remove:${identifier}`;
 
@@ -91,6 +95,35 @@ export function DeviceDrawer({
         </div>
 
         {device.trust_note && <div className="drawer__note">{device.trust_note}</div>}
+
+        <div className="name-card">
+          <div className="name-card__main">
+            <span className="name-card__label">Nombre detectado</span>
+            <strong>{device.display_name ?? "El dispositivo no expone su nombre"}</strong>
+            <em>{nameSourceLabel(device.name_source)}</em>
+          </div>
+          {device.hostname && (
+            <div className="name-card__technical">
+              <span>Hostname técnico</span>
+              <strong>{device.hostname}</strong>
+            </div>
+          )}
+        </div>
+
+        {device.name_candidates.length > 0 && (
+          <details className="name-sources">
+            <summary>Ver nombres encontrados ({device.name_candidates.length})</summary>
+            <div className="name-sources__list">
+              {device.name_candidates.slice(0, 10).map((candidate, index) => (
+                <div key={`${candidate.value}-${index}`}>
+                  <strong>{candidate.value}</strong>
+                  <span>{nameSourceLabel(candidate.source)}</span>
+                  <em>{candidate.weight}</em>
+                </div>
+              ))}
+            </div>
+          </details>
+        )}
 
         <div className="drawer__grid">
           <div className="detail-item">
@@ -207,17 +240,31 @@ export function DeviceDrawer({
 
         <div className="drawer__section">
           <div className="drawer__section-title">
-            <Globe2 size={16} /> Nombre y autorización
+            <Tag size={16} /> Nombre exacto y autorización
           </div>
           <label className="field">
-            <span>Alias del dispositivo</span>
+            <span>Nombre visible del dispositivo</span>
             <input
               value={alias}
               onChange={(event) => setAlias(event.target.value)}
-              placeholder="Ej. TV Sala, Laptop de Joshua"
+              placeholder="Ej. TV Sala, Laptop de Joshua, iPhone de mamá"
             />
           </label>
+          {!device.display_name && (
+            <p className="muted-text name-hint">
+              Este equipo no anuncia su nombre por mDNS, SSDP, NetBIOS ni DNS. Asigna uno exacto
+              aquí; se guardará y aparecerá en todos los escaneos.
+            </p>
+          )}
           <div className="drawer__actions">
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => onSaveAlias(identifier, alias.trim())}
+              disabled={busy || !alias.trim()}
+            >
+              <Tag size={16} /> {savingName ? "Guardando..." : "Guardar nombre"}
+            </button>
             <button
               type="button"
               className="btn btn--primary"
@@ -251,7 +298,9 @@ export function DeviceDrawer({
           </div>
           <div className="drawer__hint">
             <ShieldCheck size={14} />
-            Autorizar fija la MAC y el perfil esperado para la detección de intrusos.
+            El nombre personalizado se conserva aunque el equipo use una MAC aleatoria nueva,
+            siempre que la MAC no cambie. Autorizar además fija el perfil esperado para detectar
+            intrusos.
           </div>
         </div>
       </aside>

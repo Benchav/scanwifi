@@ -114,6 +114,14 @@ class SqliteTrustRepository:
                     source TEXT NOT NULL,
                     duration_seconds REAL NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS device_names (
+                    mac TEXT PRIMARY KEY,
+                    alias TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'manual',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             self._ensure_column(conn, "scan_runs", "authorized_count", "INTEGER NOT NULL DEFAULT 0")
@@ -212,13 +220,57 @@ class SqliteTrustRepository:
             )
 
     def remove(self, mac: str) -> bool:
-        """Delete a device from known_devices."""
+        """Delete a device from known_devices and its custom name."""
         normalized = normalize_mac(mac)
         if not normalized:
             return False
         with self._connect() as conn:
             cursor = conn.execute("DELETE FROM known_devices WHERE mac = ?", (normalized,))
+            conn.execute("DELETE FROM device_names WHERE mac = ?", (normalized,))
             return cursor.rowcount > 0
+
+    def set_device_alias(self, mac: str, alias: str, source: str = "manual") -> str:
+        """Persist a custom device name independently from the trust baseline."""
+        normalized = normalize_mac(mac)
+        if not normalized:
+            raise ValueError(f"MAC invalida: {mac}")
+        cleaned = " ".join(alias.split()).strip()
+        if not cleaned:
+            raise ValueError("El nombre no puede estar vacio.")
+        if len(cleaned) > 80:
+            cleaned = cleaned[:80].rstrip()
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO device_names (mac, alias, source, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(mac) DO UPDATE SET
+                    alias = excluded.alias,
+                    source = excluded.source,
+                    updated_at = excluded.updated_at
+                """,
+                (normalized, cleaned, source, now, now),
+            )
+            conn.execute(
+                "UPDATE known_devices SET alias = ? WHERE mac = ?",
+                (cleaned, normalized),
+            )
+        return cleaned
+
+    def get_device_alias(self, mac: str) -> str | None:
+        """Return the custom name for a MAC, if one was assigned."""
+        normalized = normalize_mac(mac)
+        if not normalized:
+            return None
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT alias FROM device_names WHERE mac = ?",
+                (normalized,),
+            ).fetchone()
+        if row and row["alias"]:
+            return str(row["alias"])
+        return None
 
     def record_scan(self, report: ScanReport) -> None:
         """Save scan summary and latest DeviceProfile snapshots."""
@@ -288,7 +340,14 @@ class SqliteTrustRepository:
                 ).fetchone()
         if not row:
             return None
-        return DeviceProfile.model_validate_json(str(row["profile_json"]))
+        profile = DeviceProfile.model_validate_json(str(row["profile_json"]))
+        if profile.mac:
+            alias = self.get_device_alias(profile.mac)
+            if alias:
+                profile.alias = alias
+                profile.display_name = alias
+                profile.name_source = "manual"
+        return profile
 
     def get_first_seen(self, mac: str) -> datetime | None:
         """Return the earliest observation time for a MAC, including baseline records."""

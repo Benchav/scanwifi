@@ -33,6 +33,7 @@ from scanwifi.domain.models import (
     TrustStatus,
 )
 from scanwifi.engine.classifier import DeviceClassifier
+from scanwifi.engine.naming import add_manual_candidate
 
 STATUS_ORDER = {
     TrustStatus.INTRUDER: 0,
@@ -88,7 +89,7 @@ def reconcile_profile_trust(
     if profile.mac:
         record = repository.get_by_mac(profile.mac)
         if record is not None:
-            profile.alias = record.alias
+            profile.alias = profile.alias or record.alias
             profile.owner = record.owner
             if not record.trusted:
                 profile.trust_status = TrustStatus.INTRUDER
@@ -166,6 +167,19 @@ def _enrich_observation_history(profile: DeviceProfile, repository: TrustReposit
     profile.first_seen = first_seen or now
     profile.last_seen = now
     profile.is_new = first_seen is None
+
+
+def apply_manual_alias(profile: DeviceProfile, repository: TrustRepository) -> None:
+    """Apply a user-assigned exact name, which always outranks protocol labels."""
+    if not profile.mac:
+        return
+    alias = repository.get_device_alias(profile.mac)
+    if not alias:
+        return
+    profile.alias = alias
+    profile.display_name = alias
+    profile.name_source = "manual"
+    profile.name_candidates = add_manual_candidate(profile.name_candidates, alias)
 
 
 def recount_report(report: ScanReport) -> ScanReport:
@@ -298,6 +312,7 @@ class ScanOrchestrator:
         profiles: list[DeviceProfile] = []
         for host in final_hosts:
             profile = self.classifier.classify(host, signals_by_ip.get(host.ip, []))
+            apply_manual_alias(profile, self.repository)
             _enrich_observation_history(profile, self.repository)
             profile = self._reconcile_trust(profile, config, has_baseline=has_baseline)
             profiles.append(profile)

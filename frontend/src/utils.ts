@@ -54,11 +54,29 @@ export function formatKbps(value: number): string {
 
 export function deviceName(device: DeviceProfile): string {
   return (
+    device.display_name ||
     device.alias ||
     device.hostname ||
     [device.brand, device.model].filter(Boolean).join(" ") ||
     `Dispositivo ${device.ip}`
   );
+}
+
+export function nameSourceLabel(source: string | null | undefined): string {
+  if (!source) return "Sin nombre expuesto";
+  const labels: Record<string, string> = {
+    manual: "Nombre personalizado",
+    local: "Sistema local",
+    mdns: "mDNS / Bonjour",
+    ssdp: "UPnP / SSDP",
+    netbios: "NetBIOS",
+    llmnr: "LLMNR",
+    snmp: "SNMP",
+    rdns: "DNS inverso",
+    http: "Título web",
+    gateway: "Puerta de enlace",
+  };
+  return labels[source] ?? source;
 }
 
 export function categoryLabel(category: string): string {

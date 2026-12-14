@@ -19,9 +19,23 @@ MDNS_SERVICE_TYPES = [
     "_raop._tcp.local.",
     "_companion-link._tcp.local.",
     "_apple-mobdev2._tcp.local.",
+    "_mediaremotetv._tcp.local.",
+    "_sleep-proxy._udp.local.",
     "_homekit._tcp.local.",
+    "_hap._tcp.local.",
+    "_matter._tcp.local.",
     "_googlecast._tcp.local.",
+    "_googlezone._tcp.local.",
     "_androidtvremote2._tcp.local.",
+    "_androidtvremote._tcp.local.",
+    "_samsungmsf._tcp.local.",
+    "_samsungmsf._udp.local.",
+    "_viziocast._tcp.local.",
+    "_roku-rcp._tcp.local.",
+    "_roku-ecp._tcp.local.",
+    "_amzn-wplay._tcp.local.",
+    "_amzn-wplay._udp.local.",
+    "_amzn._tcp.local.",
     "_ipp._tcp.local.",
     "_ipps._tcp.local.",
     "_printer._tcp.local.",
@@ -33,11 +47,12 @@ MDNS_SERVICE_TYPES = [
     "_workstation._tcp.local.",
     "_device-info._tcp.local.",
     "_http._tcp.local.",
-    "_hap._tcp.local.",
-    "_matter._tcp.local.",
     "_esphomelib._tcp.local.",
     "_sonos._tcp.local.",
     "_spotify-connect._tcp.local.",
+    "_hue._tcp.local.",
+    "_mqtt._tcp.local.",
+    "_home-assistant._tcp.local.",
 ]
 
 
@@ -175,7 +190,13 @@ class MdnsSignalCollector:
                             )
                         )
 
-                    friendly_val = txt.get("fn") or instance_label
+                    friendly_val = (
+                        txt.get("fn")
+                        or txt.get("name")
+                        or txt.get("n")
+                        or txt.get("nickname")
+                        or instance_label
+                    )
                     if friendly_val:
                         signals.append(
                             Signal(
@@ -183,10 +204,15 @@ class MdnsSignalCollector:
                                 source=SignalType.MDNS,
                                 key="friendly_name",
                                 value=friendly_val,
+                                metadata={"service": service_label},
                             )
                         )
 
-                    mfg_val = txt.get("usb_MFG") or txt.get("manufacturer")
+                    mfg_val = (
+                        txt.get("usb_MFG")
+                        or txt.get("manufacturer")
+                        or txt.get("mf")
+                    )
                     if mfg_val:
                         signals.append(
                             Signal(

@@ -75,7 +75,15 @@ Opciones:
 ```
 
 ### `scanwifi untrust <IP_O_MAC>`
-Elimina un dispositivo del inventario persistente.
+Elimina un dispositivo del inventario persistente y borra su nombre personalizado.
+
+### `scanwifi name <IP_O_MAC> "<NOMBRE>"`
+Asigna un nombre exacto persistente, independiente de la autorizacion. Se aplica a los escaneos del panel, `scan`, `inspect` y futuros reportes.
+
+```powershell
+.\scanwifi.ps1 name 192.168.1.25 "iPhone de Joshua"
+.\scanwifi.ps1 name AA:BB:CC:DD:EE:FF "Impresora Oficina"
+```
 
 ### `scanwifi list`
 Muestra la tabla de todos los dispositivos autorizados o bloqueados almacenados en SQLite.

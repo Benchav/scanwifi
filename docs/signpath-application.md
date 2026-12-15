@@ -8,11 +8,12 @@ Esta guía prepara la aplicación del proyecto a [SignPath Foundation](https://s
 
 SignPath exige un repositorio público con build reproducible desde CI.
 
-- [ ] El repositorio `Benchav/scanwifi` debe ser **público** en GitHub (actualmente no responde como público; cambiar la visibilidad es decisión del propietario).
+- [x] El repositorio `Benchav/scanwifi` es **público** en GitHub.
 - [ ] No debe haber secretos, credenciales ni archivos temporales sensibles en el historial.
-- [ ] `LICENSE` (MIT) debe estar en la raíz y visible.
-- [ ] Los cambios deben estar confirmados y subidos a la rama principal.
-- [ ] Debe existir al menos una release/tag versionado (`v0.7.0`) cuando se solicite la firma.
+- [x] `LICENSE` (MIT) está en la raíz y visible.
+- [x] Los cambios están confirmados y subidos a la rama principal.
+- [x] Existe la release/tag versionado `v0.7.0` para solicitar la firma.
+- [x] GitHub Actions compila correctamente en `main` y en el tag `v0.7.0` (`Build Windows EXE` y `Release and SignPath (Open Source)`).
 - [ ] Activar MFA en GitHub.
 - [ ] Configurar protección de rama para `main` (pull request + revisión) y activar MFA en todos los mantenedores.
 - [ ] Instalar la [SignPath GitHub App](https://github.com/apps/signpath) en el repositorio cuando SignPath lo indique.

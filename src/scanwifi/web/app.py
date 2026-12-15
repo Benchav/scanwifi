@@ -11,9 +11,11 @@ import shutil
 import socket
 import subprocess
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import urlparse
 
 import httpx
 import psutil
@@ -55,6 +57,7 @@ from scanwifi.engine.pipeline import (
     recount_report,
 )
 from scanwifi.output.exporters import CsvExporter, JsonExporter, MarkdownExporter
+from scanwifi.process_utils import hidden_process_creationflags
 from scanwifi.router import RouterClient, RouterCredentials, RouterManager
 from scanwifi.storage.sqlite_repo import SqliteTrustRepository
 from scanwifi.web.jobs import (
@@ -65,6 +68,7 @@ from scanwifi.web.jobs import (
     SpeedTestJobManager,
     VideoTestJobManager,
 )
+from scanwifi.web.lifecycle import AppLifecycle
 from scanwifi.web.name_resolution import probe_device_names
 from scanwifi.web.presence import PresenceManager
 from scanwifi.web.schemas import (
@@ -142,6 +146,7 @@ def _npcap_present() -> bool:
             errors="ignore",
             timeout=3,
             check=False,
+            creationflags=hidden_process_creationflags(),
         )
         return "RUNNING" in (proc.stdout or "").upper()
     except (OSError, subprocess.SubprocessError):
@@ -426,7 +431,11 @@ def _enrich_report(
     return recount_report(enriched)
 
 
-async def _network_overview(request: Request, include_wifi: bool = True) -> NetworkOverview:
+async def _network_overview(
+    request: Request,
+    include_wifi: bool = True,
+    include_public: bool = False,
+) -> NetworkOverview:
     context_cache: NetworkContextCache = request.app.state.context_cache
     context = await context_cache.get()
     wifi: WifiStatus
@@ -453,7 +462,9 @@ async def _network_overview(request: Request, include_wifi: bool = True) -> Netw
         isp = latest_speed.isp
         source = "speedtest"
 
-    if not public_ip or not isp:
+    # External public-IP/ISP lookup is opt-in so opening the dashboard never
+    # contacts third-party services without an explicit user action.
+    if include_public and (not public_ip or not isp):
         try:
             info = await asyncio.wait_for(get_public_client_info(), timeout=5.0)
         except Exception:
@@ -547,6 +558,7 @@ def _job_error(exc: JobBusyError) -> HTTPException:
 def create_app(
     db_path: Path | None = None,
     static_dir: Path | None = None,
+    exit_callback: Callable[[], None] | None = None,
 ) -> FastAPI:
     """Build the local dashboard application."""
     resolved_db = Path(db_path) if db_path is not None else DEFAULT_DB_PATH
@@ -598,6 +610,7 @@ def create_app(
     app.state.presence_manager = PresenceManager()
     app.state.context_cache = NetworkContextCache()
     app.state.traffic_monitor = TrafficMonitor()
+    app.state.lifecycle = AppLifecycle(exit_callback=exit_callback)
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
@@ -614,12 +627,55 @@ def create_app(
             "scans": len(scan_manager.jobs),
             "speedtests": len(speed_manager.jobs),
             "video_tests": len(video_manager.jobs),
+            "can_exit": app.state.lifecycle.available,
         }
 
+    @app.post("/api/app/presence/heartbeat")
+    async def app_presence_heartbeat(
+        client_id: str = Query(..., min_length=1, max_length=128),
+    ) -> dict[str, bool]:
+        lifecycle: AppLifecycle = app.state.lifecycle
+        return {"tracked": lifecycle.heartbeat(client_id)}
+
+    @app.post("/api/app/presence/leave")
+    async def app_presence_leave(
+        client_id: str = Query(..., min_length=1, max_length=128),
+    ) -> dict[str, bool]:
+        lifecycle: AppLifecycle = app.state.lifecycle
+        return {"tracked": lifecycle.leave(client_id)}
+
+    @app.post("/api/app/exit")
+    async def app_exit(request: Request) -> dict[str, Any]:
+        if request.headers.get("x-scanwifi-action") != "exit":
+            raise HTTPException(
+                status_code=400,
+                detail="Confirmacion requerida para cerrar la aplicacion.",
+            )
+        origin = request.headers.get("origin")
+        if origin:
+            parsed = urlparse(origin)
+            if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost"}:
+                raise HTTPException(status_code=403, detail="Origen no permitido.")
+        lifecycle: AppLifecycle = app.state.lifecycle
+        if not lifecycle.request_exit():
+            raise HTTPException(
+                status_code=409,
+                detail="Salir solo esta disponible en la aplicacion de escritorio instalada.",
+            )
+        return {"ok": True, "message": "Cerrando Scan WiFi JoshBen..."}
+
     @app.get("/api/network", response_model=NetworkOverview)
-    async def network(request: Request, include_wifi: bool = False) -> NetworkOverview:
+    async def network(
+        request: Request,
+        include_wifi: bool = False,
+        include_public: bool = False,
+    ) -> NetworkOverview:
         try:
-            return await _network_overview(request, include_wifi=include_wifi)
+            return await _network_overview(
+                request,
+                include_wifi=include_wifi,
+                include_public=include_public,
+            )
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -1464,6 +1520,35 @@ def create_app(
             "memory_percent": psutil.virtual_memory().percent,
             **_precision_tools(),
         }
+
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    async def pwa_manifest() -> Response:
+        manifest = resolved_static / "manifest.webmanifest"
+        if not manifest.exists():
+            raise HTTPException(status_code=404, detail="Manifiesto PWA no disponible.")
+        return FileResponse(
+            manifest,
+            media_type="application/manifest+json",
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "X-ScanWiFi-Version": __version__,
+            },
+        )
+
+    @app.get("/sw.js", include_in_schema=False)
+    async def service_worker() -> Response:
+        worker = resolved_static / "sw.js"
+        if not worker.exists():
+            raise HTTPException(status_code=404, detail="Service worker no disponible.")
+        return FileResponse(
+            worker,
+            media_type="application/javascript",
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "Service-Worker-Allowed": "/",
+                "X-ScanWiFi-Version": __version__,
+            },
+        )
 
     @app.get("/", include_in_schema=False)
     async def root() -> Response:

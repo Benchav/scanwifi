@@ -52,8 +52,34 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  health: () => request<Record<string, unknown>>("/health"),
-  network: () => request<NetworkOverview>("/network"),
+  health: () => request<Record<string, unknown> & { can_exit?: boolean }>("/health"),
+  exitApp: () =>
+    request<{ ok: boolean; message: string }>("/app/exit", {
+      method: "POST",
+      headers: { "X-ScanWiFi-Action": "exit" },
+    }),
+  presenceHeartbeat: (clientId: string) =>
+    request<{ tracked: boolean }>(
+      `/app/presence/heartbeat?client_id=${encodeURIComponent(clientId)}`,
+      { method: "POST" },
+    ),
+  presenceLeave: (clientId: string) => {
+    const url = `${API_BASE}/app/presence/leave?client_id=${encodeURIComponent(clientId)}`;
+    try {
+      if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+        if (navigator.sendBeacon(url)) return;
+      }
+    } catch {
+      // Fall back to fetch keepalive below.
+    }
+    try {
+      void fetch(url, { method: "POST", keepalive: true });
+    } catch {
+      // Closing the page is best effort.
+    }
+  },
+  network: (includePublic = false) =>
+    request<NetworkOverview>(`/network${includePublic ? "?include_public=true" : ""}`),
   wifi: (force = false) => request<WifiStatus>(`/wifi?include_nearby=true&force=${force}`),
   wifiCredentials: () =>
     request<WifiCredentials>("/wifi/credentials", {

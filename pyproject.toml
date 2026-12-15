@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "scanwifi"
-version = "0.6.0"
+version = "0.7.0"
 description = "Auditoria de red local, fingerprinting multi-protocolo de dispositivos y deteccion de intrusos."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -34,6 +34,11 @@ dev = [
 l2 = [
     "scapy>=2.5.0",
 ]
+windows = [
+    "pyinstaller>=6.10",
+    "pystray>=0.19",
+    "pillow>=10",
+]
 
 [project.scripts]
 scanwifi = "scanwifi.cli.app:main"
@@ -42,7 +47,7 @@ scanwifi = "scanwifi.cli.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-scanwifi = ["web/static/*", "web/static/assets/*"]
+scanwifi = ["web/static/*", "web/static/assets/*", "assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -65,5 +70,5 @@ mypy_path = "src"
 packages = ["scanwifi"]
 
 [[tool.mypy.overrides]]
-module = ["zeroconf.*", "psutil.*"]
+module = ["zeroconf.*", "psutil.*", "pystray.*", "PIL.*"]
 ignore_missing_imports = true

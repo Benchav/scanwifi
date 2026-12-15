@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import platform
 import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 
 from scanwifi.discovery.arp_table import normalize_mac
 from scanwifi.domain.models import HostCandidate
+from scanwifi.process_utils import hidden_process_creationflags
 
 
 def nmap_available() -> bool:
@@ -73,14 +73,13 @@ def nmap_sweep(subnet_cidr: str, timeout: float = 50.0) -> list[HostCandidate]:
         "-",
         subnet_cidr,
     ]
-    creationflags = 0x08000000 if platform.system().lower() == "windows" else 0
     try:
         proc = subprocess.run(
             args,
             capture_output=True,
             timeout=timeout,
             check=False,
-            creationflags=creationflags,
+            creationflags=hidden_process_creationflags(),
         )
     except (OSError, subprocess.SubprocessError):
         return []

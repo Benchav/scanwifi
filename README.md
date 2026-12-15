@@ -47,6 +47,7 @@ Combina un motor Python asíncrono (ARP, ICMP, TCP, mDNS, SSDP/UPnP, WSD, NetBIO
 - **Video**: prueba de capacidad sostenida para streaming, escalera de calidad soportada, diagnóstico Wi-Fi, recomendaciones e historial.
 - **Historial**: escaneos anteriores y evolución de la velocidad.
 - **Ajustes**: línea base, catálogo OUI, exportaciones y diagnóstico.
+- **PWA instalable**: manifest, service worker sin caché de `/api`, ventana nativa, permisos de red local/notificaciones/almacenamiento y diagnóstico Wi-Fi.
 
 El panel se llama **Scan WiFi JoshBen** y se ejecuta solo en `127.0.0.1` por defecto.
 
@@ -92,6 +93,21 @@ Se abre `http://127.0.0.1:8765` en el navegador. Opciones:
 .\scanwifi.ps1 ui --port 8765 --no-browser
 .\scanwifi.ps1 ui --db data/scanwifi.db
 ```
+
+### Versión Windows: PWA nativa e instalador (rama `instal_windows`)
+
+La rama `instal_windows` incluye dos formas de instalar la aplicación en Windows 10/11 x64 sin necesitar Python instalado:
+
+- **Instalador PWA (`instaladorwindows`)**: recomendado y compatible con Smart App Control. Usa el runtime oficial firmado de Python 3.12 y Microsoft Edge para instalar Scan WiFi JoshBen como PWA en ventana nativa, con inicio automático del servicio local, permisos explícitos, iconos, accesos directos y desinstalador. Incluye instaladores únicos autocontenidos: `instaladorwindows\msi\ScanWiFiJoshBen-Setup-0.7.0.msi` (compatible con Smart App Control activo) y `instaladorwindows\exe\ScanWiFiJoshBen-Setup-0.7.0.exe` (para equipos sin esa política o firmado).
+- **Instalador `.exe` clásico y ZIP portable (`dist/`)**: para equipos sin Smart App Control; requiere firma de código con un certificado reconocido para equipos con esa política activa.
+
+```powershell
+git switch instal_windows
+.\scripts\build_instaladorwindows.ps1
+.\instaladorwindows\Instalar-ScanWiFi.cmd
+```
+
+Consulta [Guía del instalador Windows PWA](docs/instalador-windows-pwa.md) y [Guía de la versión Windows `.exe`](docs/windows-exe.md).
 
 ## Flujo recomendado
 
@@ -264,6 +280,16 @@ El panel muestra la evidencia y “Nombre no expuesto” cuando no hay dato real
 - La contraseña Wi-Fi se devuelve solo al pulsar explícitamente el botón, con cabeceras `no-store`, sin guardarse en SQLite, reportes ni logs.
 - El QR contiene la contraseña Wi-Fi; se genera localmente y se limpia de la pantalla al pulsar “Ocultar”.
 - El modo presencia solo sondea IPs de la red local.
+- La consulta de IP pública/proveedor es explícita mediante el botón **Consultar IP pública**; abrir el panel no contacta servicios externos automáticamente.
+
+## Firma de código y privacidad
+
+- Política de firma de código: [docs/code-signing-policy.md](docs/code-signing-policy.md).
+  - **Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).**
+- Política de privacidad: [docs/privacy.md](docs/privacy.md).
+- El workflow [`.github/workflows/release-signpath.yml`](.github/workflows/release-signpath.yml) compila los instaladores desde un tag, solicita la firma del `.exe` a SignPath (cuando las variables y el token están configurados), verifica la firma y publica la release.
+- Guía de solicitud, secretos, variables y configuración de SignPath: [docs/signpath-application.md](docs/signpath-application.md).
+- Mientras no haya firma de SignPath, en Windows con Smart App Control se usa el instalador `.msi` de `instaladorwindows\msi\` o `instaladorwindows\Instalar-ScanWiFi.cmd`.
 
 ## Desarrollo
 
@@ -314,6 +340,11 @@ Documentación adicional:
 - [Guía de uso y CLI](docs/usage-guide.md)
 - [Detección de intrusos](docs/intruder-detection.md)
 - [Desarrollo y pruebas](docs/development.md)
+- [Instalador Windows PWA](docs/instalador-windows-pwa.md)
+- [Versión Windows `.exe`](docs/windows-exe.md)
+- [Política de firma de código](docs/code-signing-policy.md)
+- [Política de privacidad](docs/privacy.md)
+- [Solicitud de firma en SignPath](docs/signpath-application.md)
 
 ## Solución de problemas
 
@@ -323,7 +354,8 @@ Documentación adicional:
 - **Puerto 8765 ocupado:** usa `scanwifi ui --port 8766`.
 - **Mejor identificación de fabricantes:** ejecuta `scanwifi oui-update` o usa el botón en Ajustes.
 - **Más precisión L2:** instala Npcap y el extra opcional `pip install -e ".[l2]"`.
+- **Windows bloquea el `.exe` (Smart App Control):** el ejecutable debe estar firmado con un certificado de código reconocido; consulta [la guía Windows](docs/windows-exe.md). Mientras tanto se puede usar la versión Python/CLI.
 
 ## Licencia
 
-MIT.
+MIT. Consulta [LICENSE](LICENSE), [la política de firma de código](docs/code-signing-policy.md) y [la política de privacidad](docs/privacy.md).

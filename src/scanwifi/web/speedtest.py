@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 import httpx
 
 from scanwifi.domain.models import SpeedTestResult
+from scanwifi.process_utils import hidden_process_creationflags
 
 SPEEDTEST_CONFIG_URL = "https://www.speedtest.net/speedtest-config.php"
 SPEEDTEST_SERVERS_URL = "https://www.speedtest.net/api/js/servers?engine=js&limit=20"
@@ -329,6 +330,7 @@ def _cli_version(path: Path) -> str | None:
             errors="ignore",
             timeout=8,
             check=False,
+            creationflags=hidden_process_creationflags(),
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -457,6 +459,7 @@ async def _run_ookla_cli(
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=str(path.parent),
+            creationflags=hidden_process_creationflags(),
         )
         stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=150)
     except (TimeoutError, OSError, subprocess.SubprocessError):

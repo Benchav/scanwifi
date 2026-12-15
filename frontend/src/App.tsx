@@ -1,11 +1,13 @@
 import { AlertTriangle, Gauge, History, Info, Zap } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { DeviceDrawer } from "./components/DeviceDrawer";
 import { DeviceTable } from "./components/DeviceTable";
 import { DevicesView } from "./components/DevicesView";
+import { ExitDialog } from "./components/ExitDialog";
 import { HistoryView } from "./components/HistoryView";
 import { KpiCards } from "./components/KpiCards";
 import { NetworkCard } from "./components/NetworkCard";
+import { PwaOnboarding } from "./components/PwaOnboarding";
 import { ScanHero, type ScanMode } from "./components/ScanHero";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
@@ -16,9 +18,42 @@ import { TrafficCard } from "./components/TrafficCard";
 import { ValidationPanel } from "./components/ValidationPanel";
 import { VideoQualityView } from "./components/VideoQualityView";
 import { WifiView } from "./components/WifiView";
+import { useAppLifecycle } from "./hooks/useAppLifecycle";
 import { useDashboard } from "./hooks/useDashboard";
+import { usePwa } from "./hooks/usePwa";
 import type { SpeedTestHistory, ViewKey } from "./types";
 import { formatDateTime, formatMbps } from "./utils";
+
+const VIEW_KEYS: ViewKey[] = [
+  "resumen",
+  "dispositivos",
+  "wifi",
+  "velocidad",
+  "video",
+  "historial",
+  "ajustes",
+];
+
+function initialViewFromUrl(): ViewKey {
+  const candidate = new URLSearchParams(window.location.search).get("view");
+  if (candidate && (VIEW_KEYS as string[]).includes(candidate)) {
+    return candidate as ViewKey;
+  }
+  return "resumen";
+}
+
+function ClosedScreen() {
+  return (
+    <div className="exit-closed">
+      <img src="/icons/icon-192.png" alt="" className="exit-closed__logo" />
+      <h1>Scan WiFi JoshBen se cerró</h1>
+      <p>
+        El servicio local y los procesos de la aplicación se detuvieron. Ya puedes cerrar esta
+        ventana.
+      </p>
+    </div>
+  );
+}
 
 function LoadingScreen() {
   return (
@@ -207,10 +242,14 @@ function SpeedInsights({ history }: { history: SpeedTestHistory }) {
 
 export default function App() {
   const dashboard = useDashboard();
-  const [view, setView] = useState<ViewKey>("resumen");
+  const pwa = usePwa();
+  const lifecycle = useAppLifecycle();
+  const [view, setView] = useState<ViewKey>(initialViewFromUrl);
   const [mode, setMode] = useState<ScanMode>("completo");
   const [selectedIdentifier, setSelectedIdentifier] = useState<string | null>(null);
   const [showValidation, setShowValidation] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [pendingScan, setPendingScan] = useState<ScanMode | null>(null);
 
   const selectedDevice = useMemo(() => {
     if (!selectedIdentifier || !dashboard.report) return null;
@@ -235,10 +274,68 @@ export default function App() {
     }
   }, [view, dashboard.refreshWifi]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (view === "resumen") {
+      params.delete("view");
+    } else {
+      params.set("view", view);
+    }
+    const query = params.toString();
+    const target = `${window.location.pathname}${query ? `?${query}` : ""}`;
+    if (`${window.location.pathname}${window.location.search}` !== target) {
+      window.history.replaceState(null, "", target);
+    }
+  }, [view]);
+
+  const { closeOnboarding, grantNetworkConsent, openOnboarding, requestInstall } = pwa;
+
   const handleScan = () => {
+    if (!pwa.networkConsent) {
+      setPendingScan(mode);
+      openOnboarding("network");
+      return;
+    }
     setView("resumen");
     void dashboard.startScan(mode);
   };
+
+  const handleCloseOnboarding = useCallback(() => {
+    setPendingScan(null);
+    closeOnboarding();
+  }, [closeOnboarding]);
+
+  const handleGrantNetwork = useCallback(() => {
+    grantNetworkConsent();
+    if (pendingScan) {
+      const nextMode = pendingScan;
+      setPendingScan(null);
+      closeOnboarding();
+      setView("resumen");
+      void dashboard.startScan(nextMode);
+    }
+  }, [closeOnboarding, dashboard.startScan, grantNetworkConsent, pendingScan]);
+
+  const handleInstallApp = useCallback(() => {
+    void requestInstall().then((outcome) => {
+      if (outcome !== "accepted") {
+        openOnboarding("install");
+      }
+    });
+  }, [openOnboarding, requestInstall]);
+
+  const handleCancelExit = useCallback(() => setShowExitConfirm(false), []);
+
+  const handleConfirmExit = useCallback(() => {
+    void lifecycle.requestExit().catch((error: unknown) => {
+      setShowExitConfirm(false);
+      dashboard.pushToast(
+        "error",
+        "No se pudo cerrar la aplicación",
+        error instanceof Error ? error.message : "Inténtalo de nuevo.",
+      );
+    });
+  }, [dashboard.pushToast, lifecycle.requestExit]);
 
   const handleOpenScan = async (scanId: string) => {
     const report = await dashboard.openScan(scanId);
@@ -247,6 +344,10 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
   };
+
+  if (lifecycle.closed) {
+    return <ClosedScreen />;
+  }
 
   if (dashboard.loading) {
     return <LoadingScreen />;
@@ -267,8 +368,15 @@ export default function App() {
           refreshing={dashboard.refreshing}
           scanning={scanRunning}
           busy={busy}
+          canInstall={pwa.canInstall}
+          installingApp={pwa.installing}
+          canExit={lifecycle.canExit}
+          exitingApp={lifecycle.exiting}
           onRefresh={() => void dashboard.refreshAll(true)}
           onScan={handleScan}
+          onInstallApp={handleInstallApp}
+          onOpenAppInfo={() => openOnboarding("permissions")}
+          onExitApp={() => setShowExitConfirm(true)}
         />
 
         <main className="content">
@@ -290,7 +398,11 @@ export default function App() {
                 traffic={dashboard.traffic}
               />
               <div className="dashboard-grid">
-                <NetworkCard network={dashboard.network} />
+                <NetworkCard
+                  network={dashboard.network}
+                  lookingUpPublic={dashboard.lookingUpPublic}
+                  onLookupPublic={() => void dashboard.lookupPublicInfo()}
+                />
                 <SpeedTestCard
                   latest={dashboard.speedHistory.latest}
                   progress={dashboard.speedProgress}
@@ -408,6 +520,24 @@ export default function App() {
           onSaveAlias={async (identifier, alias) => {
             await dashboard.saveDeviceAlias(identifier, alias);
           }}
+        />
+      )}
+      {pwa.onboardingOpen && (
+        <PwaOnboarding
+          pwa={pwa}
+          wifi={dashboard.network?.wifi ?? null}
+          refreshing={dashboard.refreshing}
+          pendingScan={pendingScan !== null}
+          onClose={handleCloseOnboarding}
+          onGrantNetwork={handleGrantNetwork}
+          onRefreshWifi={() => void dashboard.refreshWifi()}
+        />
+      )}
+      {showExitConfirm && (
+        <ExitDialog
+          exiting={lifecycle.exiting}
+          onCancel={handleCancelExit}
+          onConfirm={handleConfirmExit}
         />
       )}
       <ToastHost toasts={dashboard.toasts} onDismiss={dashboard.dismissToast} />

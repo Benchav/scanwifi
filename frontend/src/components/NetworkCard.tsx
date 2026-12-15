@@ -1,12 +1,14 @@
-import { Cable, Globe2, Router, ShieldCheck, Wifi } from "lucide-react";
+import { Cable, Globe2, RefreshCw, Router, ShieldCheck, Wifi } from "lucide-react";
 import type { NetworkOverview } from "../types";
 import { formatMbps } from "../utils";
 
 interface NetworkCardProps {
   network: NetworkOverview | null;
+  lookingUpPublic: boolean;
+  onLookupPublic: () => void;
 }
 
-export function NetworkCard({ network }: NetworkCardProps) {
+export function NetworkCard({ network, lookingUpPublic, onLookupPublic }: NetworkCardProps) {
   if (!network) {
     return (
       <article className="panel">
@@ -43,7 +45,22 @@ export function NetworkCard({ network }: NetworkCardProps) {
         </div>
         <div className="network-card__hero-copy">
           <strong>{network.isp ?? "Proveedor de Internet"}</strong>
-          <span>{network.public_ip ?? "IP pública no disponible"}</span>
+          <span>
+            {network.public_ip ??
+              (lookingUpPublic ? "Consultando IP pública..." : "IP pública no consultada")}
+          </span>
+          {!network.public_ip && (
+            <button
+              type="button"
+              className="text-btn network-card__lookup"
+              onClick={onLookupPublic}
+              disabled={lookingUpPublic}
+              title="Consulta explícita a Speedtest.net para obtener IP pública y proveedor"
+            >
+              <RefreshCw size={13} className={lookingUpPublic ? "spin" : ""} />
+              {lookingUpPublic ? "Consultando..." : "Consultar IP pública"}
+            </button>
+          )}
           <div className="network-card__chips">
             <span>{wifi.band ?? "LAN"}</span>
             <span>Canal {wifi.channel ?? "—"}</span>

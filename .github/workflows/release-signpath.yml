@@ -1,0 +1,163 @@
+name: Release and SignPath (Open Source)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  build-and-sign:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,windows]"
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Run tests and typecheck
+        run: |
+          python -m pytest -q
+          npm --prefix frontend run typecheck
+
+      - name: Read project version
+        id: version
+        run: |
+          $content = Get-Content -Path "src\scanwifi\__init__.py" -Raw
+          if ($content -notmatch '__version__ = "([^"]+)"') { throw "No se pudo leer la version." }
+          $version = $Matches[1]
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $version"
+
+      - name: Verify tag matches version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $expected = "v${{ steps.version.outputs.version }}"
+          if ($tag -ne $expected) {
+            throw "El tag $tag no coincide con la version del proyecto ($expected)."
+          }
+
+      - name: Build PWA installers (unsigned)
+        run: ./scripts/build_instaladorwindows.ps1 -PythonExe python
+
+      - name: Prepare unsigned artifacts
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $exe = "instaladorwindows\exe\ScanWiFiJoshBen-Setup-$version.exe"
+          $msi = "instaladorwindows\msi\ScanWiFiJoshBen-Setup-$version.msi"
+          foreach ($path in @($exe, $msi)) {
+            if (-not (Test-Path $path)) { throw "No se genero $path" }
+          }
+          New-Item -ItemType Directory -Path "dist", "unsigned", "signed" -Force | Out-Null
+          Copy-Item -Path $exe -Destination "unsigned\" -Force
+          $hashLines = foreach ($path in @($exe, $msi)) {
+            $hash = (Get-FileHash -Path $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $(Split-Path -Leaf $path)"
+          }
+          $hashLines | Set-Content -Path "dist\SHA256SUMS-$version.txt" -Encoding ASCII
+
+      - name: Upload unsigned EXE for SignPath
+        id: upload-unsigned-artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: scanwifi-unsigned-exe-${{ github.run_id }}
+          path: unsigned/ScanWiFiJoshBen-Setup-${{ steps.version.outputs.version }}.exe
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload unsigned MSI and checksums
+        uses: actions/upload-artifact@v7
+        with:
+          name: scanwifi-unsigned-msi-${{ github.run_id }}
+          path: |
+            instaladorwindows/msi/ScanWiFiJoshBen-Setup-${{ steps.version.outputs.version }}.msi
+            dist/SHA256SUMS-${{ steps.version.outputs.version }}.txt
+          if-no-files-found: error
+
+      - name: Submit signing request to SignPath
+        id: signpath
+        if: ${{ vars['SIGNPATH_ORGANIZATION_ID'] != '' && vars['SIGNPATH_PROJECT_SLUG'] != '' && vars['SIGNPATH_SIGNING_POLICY_SLUG'] != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets['SIGNPATH_API_TOKEN'] }}
+          organization-id: ${{ vars['SIGNPATH_ORGANIZATION_ID'] }}
+          project-slug: ${{ vars['SIGNPATH_PROJECT_SLUG'] }}
+          signing-policy-slug: ${{ vars['SIGNPATH_SIGNING_POLICY_SLUG'] }}
+          artifact-configuration-slug: ${{ vars['SIGNPATH_ARTIFACT_CONFIGURATION_SLUG'] }}
+          github-artifact-id: ${{ steps.upload-unsigned-artifact.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          skip-decompress: true
+          output-artifact-directory: signed
+          parameters: |
+            version: "${{ steps.version.outputs.version }}"
+
+      - name: Verify signed installer
+        if: ${{ steps.signpath.outcome == 'success' }}
+        run: |
+          $files = @(Get-ChildItem -Path signed -Recurse -Filter "*.exe" -File)
+          if ($files.Count -ne 1) {
+            throw "Se esperaba un instalador firmado y se encontraron $($files.Count)."
+          }
+          $signature = Get-AuthenticodeSignature $files[0].FullName
+          if ($signature.Status -ne "Valid") {
+            throw "Firma invalida para $($files[0].Name): $($signature.Status) - $($signature.StatusMessage)"
+          }
+          Write-Host "Firmado: $($files[0].Name) | $($signature.SignerCertificate.Subject)"
+          $hash = (Get-FileHash $files[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($files[0].Name)" | Set-Content -Path "signed\SHA256SUMS.txt" -Encoding ASCII
+
+      - name: Upload signed installer artifact
+        if: ${{ steps.signpath.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ScanWiFiJoshBen-Setup-${{ steps.version.outputs.version }}-signed
+          path: signed/
+          if-no-files-found: error
+
+      - name: Publish GitHub release with signed installer
+        if: startsWith(github.ref, 'refs/tags/v') && steps.signpath.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $files = @(Get-ChildItem -Path signed -Recurse -Filter "*.exe" -File) + @(Get-Item "signed\SHA256SUMS.txt")
+          $version = "${{ steps.version.outputs.version }}"
+          $releaseArgs = @("release", "create", "${{ github.ref_name }}") +
+            @($files | ForEach-Object { $_.FullName }) +
+            @(
+              "--title", "Scan WiFi JoshBen $version",
+              "--notes", "Instalador firmado por SignPath Foundation. Politica de firma: docs/code-signing-policy.md. Privacidad: docs/privacy.md.",
+              "--verify-tag"
+            )
+          & gh @releaseArgs
+          if ($LASTEXITCODE -ne 0) { throw "No se pudo publicar la release." }

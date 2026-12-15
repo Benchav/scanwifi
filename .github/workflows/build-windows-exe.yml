@@ -1,0 +1,175 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - instal_windows
+    tags:
+      - "v*"
+
+jobs:
+  build-pwa-installer:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,windows]"
+
+      - name: Run PWA and installer tests
+        run: python -m pytest -q tests/test_pwa.py tests/test_instalador_windows.py tests/test_desktop.py
+
+      - name: Build instaladorwindows PWA package
+        run: ./scripts/build_instaladorwindows.ps1 -PythonExe python
+
+      - name: Smoke test PWA runtime
+        run: |
+          $python = Resolve-Path "instaladorwindows\app\runtime\python.exe"
+          $dataDir = Join-Path $env:RUNNER_TEMP "scanwifi-pwa-smoke"
+          $proc = Start-Process -FilePath $python -ArgumentList "-m", "scanwifi.desktop", "--no-tray", "--no-browser", "--strict-port", "--port", "8798", "--data-dir", $dataDir -WorkingDirectory (Split-Path $python) -WindowStyle Hidden -PassThru
+          try {
+            $health = $null
+            for ($attempt = 0; $attempt -lt 80; $attempt++) {
+              try {
+                $health = Invoke-RestMethod "http://127.0.0.1:8798/api/health" -TimeoutSec 2
+                if ($health.status -eq "ok") { break }
+              } catch {
+                Start-Sleep -Milliseconds 500
+              }
+            }
+            if (-not $health -or $health.status -ne "ok") { throw "El runtime PWA no respondio en /api/health" }
+            $manifest = Invoke-WebRequest "http://127.0.0.1:8798/manifest.webmanifest" -UseBasicParsing -TimeoutSec 10
+            if ($manifest.StatusCode -ne 200) { throw "Manifiesto PWA no disponible" }
+            $sw = Invoke-WebRequest "http://127.0.0.1:8798/sw.js" -UseBasicParsing -TimeoutSec 10
+            if ($sw.StatusCode -ne 200 -or $sw.Headers["Service-Worker-Allowed"] -ne "/") { throw "Service worker no disponible" }
+            Write-Host "Runtime PWA OK: version $($health.version)"
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+      - name: Package instaladorwindows artifact
+        run: |
+          $version = (Get-Content "instaladorwindows\app\VERSION.txt" -TotalCount 1).Trim()
+          $zip = "dist\ScanWiFiJoshBen-Instalador-PWA-$version.zip"
+          New-Item -ItemType Directory -Path "dist" -Force | Out-Null
+          Compress-Archive -Path "instaladorwindows" -DestinationPath $zip -CompressionLevel Optimal -Force
+          Write-Host "Artefacto PWA: $zip"
+
+      - name: Upload PWA installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScanWiFiJoshBen-InstaladorPWA-Windows
+          path: dist/ScanWiFiJoshBen-Instalador-PWA-*.zip
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,windows]"
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Build portable exe and installer
+        run: ./scripts/build_windows.ps1 -PythonExe python
+
+      - name: Smoke test portable executable
+        run: |
+          $exe = Resolve-Path "dist\ScanWiFiJoshBen\ScanWiFiJoshBen.exe"
+          $dataDir = Join-Path $env:RUNNER_TEMP "scanwifi-smoke-data"
+          $proc = Start-Process -FilePath $exe -ArgumentList "--no-tray", "--no-browser", "--port", "8799", "--data-dir", $dataDir -PassThru
+          try {
+            $health = $null
+            for ($attempt = 0; $attempt -lt 80; $attempt++) {
+              try {
+                $health = Invoke-RestMethod "http://127.0.0.1:8799/api/health" -TimeoutSec 2
+                if ($health.status -eq "ok") { break }
+              } catch {
+                Start-Sleep -Milliseconds 500
+              }
+            }
+            if (-not $health -or $health.status -ne "ok") { throw "El ejecutable no respondio en /api/health" }
+            $root = Invoke-WebRequest "http://127.0.0.1:8799/" -UseBasicParsing -TimeoutSec 10
+            if ($root.StatusCode -ne 200 -or $root.Content -notmatch "assets/") { throw "El panel web no se sirvio correctamente" }
+            if (-not (Test-Path (Join-Path $dataDir "data\scanwifi.db"))) { throw "No se creo la base SQLite" }
+            Write-Host "Smoke test OK: version $($health.version)"
+          } finally {
+            if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
+
+      - name: Smoke test installer and uninstaller
+        run: |
+          $setup = (Get-ChildItem "dist\ScanWiFiJoshBen-Setup-*.exe" | Select-Object -First 1).FullName
+          if (-not $setup) { throw "No se encontro el instalador" }
+          $installDir = Join-Path $env:RUNNER_TEMP "ScanWiFiJoshBenInstallTest"
+          $install = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/NOICONS", "/DIR=`"$installDir`"" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "El instalador fallo con codigo $($install.ExitCode)" }
+          $installedExe = Join-Path $installDir "ScanWiFiJoshBen.exe"
+          $uninstaller = Join-Path $installDir "unins000.exe"
+          if (-not (Test-Path $installedExe)) { throw "No se instalo ScanWiFiJoshBen.exe" }
+          if (-not (Test-Path $uninstaller)) { throw "No se instalo el desinstalador" }
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "El desinstalador fallo con codigo $($uninstall.ExitCode)" }
+          for ($attempt = 0; $attempt -lt 30; $attempt++) {
+            if (-not (Test-Path $installedExe)) { break }
+            Start-Sleep -Milliseconds 500
+          }
+          if (Test-Path $installedExe) { throw "El desinstalador no elimino ScanWiFiJoshBen.exe" }
+          Write-Host "Instalador y desinstalador OK"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScanWiFiJoshBen-Windows
+          path: |
+            dist/ScanWiFiJoshBen-Portable-*.zip
+            dist/ScanWiFiJoshBen-Setup-*.exe
+            dist/SHA256SUMS-*.txt
+          if-no-files-found: error

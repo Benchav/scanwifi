@@ -1,0 +1,111 @@
+SCAN WIFI JOSHBEN - INSTALADOR PWA PARA WINDOWS 10/11 x64
+=========================================================
+
+Esta carpeta instala Scan WiFi JoshBen como aplicacion de escritorio local
+usando una PWA (aplicacion web progresiva) en Microsoft Edge y un servicio
+local firmado con el runtime oficial de Python. No usa ejecutables propios
+sin firma, por lo que es compatible con Smart App Control.
+
+INSTALADORES DE UN SOLO ARCHIVO
+-------------------------------
+1. En Windows con Smart App Control activo (como este PC):
+   msi\ScanWiFiJoshBen-Setup-0.7.0.msi
+   Es un instalador MSI por usuario que usa Windows Installer (componente
+   firmado de Windows), instala el runtime oficial firmado de Python 3.12 y
+   la PWA, inicia el servicio local, crea inicio automatico y accesos
+   directos, y no lanza ningun ejecutable propio sin firmar.
+   Se instala con doble clic o con: msiexec /i msi\ScanWiFiJoshBen-Setup-0.7.0.msi
+   Despues abre el acceso directo del menu Inicio
+   "Instalar Scan WiFi JoshBen (abrir en Edge)" y pulsa "Instalar aplicacion"
+   en Edge, o usa "Abrir Scan WiFi JoshBen" para una ventana tipo app nativa.
+
+2. En equipos sin Smart App Control (o con certificado reconocido):
+   exe\ScanWiFiJoshBen-Setup-0.7.0.exe
+   Instalador Inno Setup autocontenido de esta misma PWA. El .exe exterior
+   no esta firmado; Smart App Control puede bloquearlo antes de abrirlo.
+   Si se firma con un certificado de codigo reconocido (por ejemplo con
+   scripts\build_instaladorwindows.ps1 -CertificateThumbprint) funciona
+   tambien en equipos con Smart App Control.
+
+REQUISITOS
+----------
+- Windows 10 u 11 de 64 bits.
+- Microsoft Edge (incluido en Windows 10/11).
+- Conexion a Internet solo para pruebas de velocidad/video y actualizaciones
+  opcionales; el escaneo de la red local funciona sin Internet.
+
+INSTALACION
+-----------
+1. Descomprime la carpeta completa si la recibiste comprimida.
+2. Haz doble clic en: Instalar-ScanWiFi.cmd
+3. El instalador:
+   - Copia la aplicacion en %LOCALAPPDATA%\ScanWiFiJoshBen\app
+   - Configura el servicio local para iniciar automaticamente al iniciar sesion
+   - Crea accesos directos en el menu Inicio
+   - Registra la aplicacion en Aplicaciones instaladas de Windows
+   - Inicia el panel local en http://127.0.0.1:8765
+   - Abre Microsoft Edge en la pantalla de permisos e instalacion
+4. Edge abre una pestana de instalacion. Esa pestana NO es la app instalada:
+   el navegador exige una confirmacion manual por seguridad.
+   Pulsa "Instalar aplicacion" y confirma el dialogo de Microsoft Edge.
+   Si no aparece el boton, abre el menu de Edge:
+   ... > Aplicaciones > Instalar este sitio como aplicacion
+5. La PWA quedara instalada como una ventana nativa con icono propio en Inicio
+   y en la barra de tareas, sin barra de direcciones del navegador.
+6. En el menu Inicio > Scan WiFi JoshBen tendras:
+   - "Abrir Scan WiFi JoshBen": abre una ventana tipo app nativa al instante
+     (usa Edge en modo aplicacion y espera al servicio local).
+   - "Instalar Scan WiFi JoshBen (abrir en Edge)": abre la pestana de
+     instalacion PWA en Edge para instalar o reinstalar la app.
+   - "Desinstalar Scan WiFi JoshBen".
+   Tras instalar la PWA, Edge crea ademas su propio acceso "Scan WiFi JoshBen".
+7. En la pantalla de permisos de la app revisa:
+   - Acceso a la red local (necesario para escanear)
+   - Wi-Fi y ubicacion de Windows (opcional, para redes cercanas)
+   - Notificaciones (opcional, para avisar cuando termine un escaneo)
+   - Almacenamiento persistente (opcional, para conservar la cache de la app)
+
+Si no se abrio Edge, abre el acceso directo del menu Inicio:
+"Instalar Scan WiFi JoshBen (abrir en Edge)" o abre manualmente:
+http://127.0.0.1:8765/?instalar=1
+
+SALIR Y CIERRE AUTOMATICO
+-------------------------
+- El boton "Salir" en la barra superior cierra la ventana y detiene por
+  completo el servicio local, la bandeja y los procesos de la aplicacion.
+- Al cerrar la ventana o pestana de la PWA (boton X), la aplicacion detecta
+  que no quedan ventanas abiertas y detiene el servicio local en unos segundos.
+- Si se recarga la pagina, la nueva ventana se registra a tiempo y el servicio
+  no se detiene.
+- Despues de salir, para volver a abrir usa el acceso directo "Abrir Scan WiFi
+  JoshBen" en Inicio, que reinicia el servicio si esta detenido, o inicia
+  sesion de nuevo.
+- El acceso "Instalar Scan WiFi JoshBen (abrir en Edge)" solo abre la pagina
+  de instalacion PWA; no es la aplicacion instalada.
+
+PRIVACIDAD Y PERMISOS
+---------------------
+- El panel escucha solo en 127.0.0.1 (este equipo); no se expone en Internet.
+- El escaneo de red, el Wi-Fi y el router se ejecutan en el servicio local.
+- La app pide consentimiento antes de escanear tu red local.
+- Las credenciales del router y la contrasena Wi-Fi se piden solo bajo demanda
+  y no se guardan en disco ni en SQLite.
+- Los datos e historial se guardan en:
+  %LOCALAPPDATA%\ScanWiFiJoshBen\data\scanwifi.db
+
+DESINSTALACION
+--------------
+- Desde Configuracion de Windows > Aplicaciones > Scan WiFi JoshBen.
+- O ejecutando: Desinstalar-ScanWiFi.cmd
+- O desde el menu Inicio > Scan WiFi JoshBen > Desinstalar.
+- El desinstalador pregunta si deseas conservar el historial.
+- La PWA instalada en Edge se puede quitar desde edge://apps o desde
+  Configuracion de Windows > Aplicaciones.
+
+NOTAS TECNICAS
+--------------
+- La carpeta app\ contiene el backend y el runtime Python 3.12.10 embeddable
+  oficial firmado por Python Software Foundation.
+- El frontend se sirve como PWA con manifest, service worker e iconos.
+- La PWA no guarda en cache las respuestas /api ni datos sensibles.
+- El service worker solo cachea el shell de la interfaz.

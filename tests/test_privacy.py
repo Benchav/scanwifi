@@ -114,10 +114,13 @@ def test_signpath_release_workflow_is_wired_and_conditional() -> None:
     assert "actions/upload-artifact@v7" in workflow
     assert "archive: false" in workflow
     assert "signpath/github-action-submit-signing-request@v3" in workflow
-    assert "secrets.SIGNPATH_API_TOKEN" in workflow
-    assert "vars.SIGNPATH_ORGANIZATION_ID" in workflow
-    assert "vars.SIGNPATH_PROJECT_SLUG" in workflow
-    assert "vars.SIGNPATH_SIGNING_POLICY_SLUG" in workflow
+    assert "secrets['SIGNPATH_API_TOKEN']" in workflow
+    assert "vars['SIGNPATH_ORGANIZATION_ID']" in workflow
+    assert "vars['SIGNPATH_PROJECT_SLUG']" in workflow
+    assert "vars['SIGNPATH_SIGNING_POLICY_SLUG']" in workflow
+    assert "vars['SIGNPATH_ARTIFACT_CONFIGURATION_SLUG']" in workflow
+    assert "vars.SIGNPATH_" not in workflow
+    assert "secrets.SIGNPATH_" not in workflow
     assert "skip-decompress: true" in workflow
     assert 'version: "${{ steps.version.outputs.version }}"' in workflow
     assert "wait-for-completion-timeout-in-seconds: 3600" in workflow

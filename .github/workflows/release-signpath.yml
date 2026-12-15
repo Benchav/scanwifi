@@ -106,14 +106,14 @@ jobs:
 
       - name: Submit signing request to SignPath
         id: signpath
-        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && vars.SIGNPATH_PROJECT_SLUG != '' && vars.SIGNPATH_SIGNING_POLICY_SLUG != '' }}
+        if: ${{ vars['SIGNPATH_ORGANIZATION_ID'] != '' && vars['SIGNPATH_PROJECT_SLUG'] != '' && vars['SIGNPATH_SIGNING_POLICY_SLUG'] != '' }}
         uses: signpath/github-action-submit-signing-request@v3
         with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          api-token: ${{ secrets['SIGNPATH_API_TOKEN'] }}
+          organization-id: ${{ vars['SIGNPATH_ORGANIZATION_ID'] }}
+          project-slug: ${{ vars['SIGNPATH_PROJECT_SLUG'] }}
+          signing-policy-slug: ${{ vars['SIGNPATH_SIGNING_POLICY_SLUG'] }}
+          artifact-configuration-slug: ${{ vars['SIGNPATH_ARTIFACT_CONFIGURATION_SLUG'] }}
           github-artifact-id: ${{ steps.upload-unsigned-artifact.outputs.artifact-id }}
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 3600

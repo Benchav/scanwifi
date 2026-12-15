@@ -53,10 +53,19 @@ if ($LASTEXITCODE -ne 0) {
 
 if (-not $SkipFrontend) {
     Write-Host "==> Compilando frontend React" -ForegroundColor Cyan
-    & npm --prefix frontend install --no-audit --no-fund
-    if ($LASTEXITCODE -ne 0) { throw "Fallo npm install." }
-    & npm --prefix frontend run build
-    if ($LASTEXITCODE -ne 0) { throw "Fallo npm run build." }
+    Push-Location (Join-Path $root "frontend")
+    try {
+        if (Test-Path "package-lock.json") {
+            & npm ci --no-audit --no-fund
+        } else {
+            & npm install --no-audit --no-fund
+        }
+        if ($LASTEXITCODE -ne 0) { throw "Fallo npm install." }
+        & npm run build
+        if ($LASTEXITCODE -ne 0) { throw "Fallo npm run build." }
+    } finally {
+        Pop-Location
+    }
 }
 
 Write-Host "==> Generando icono" -ForegroundColor Cyan

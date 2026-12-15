@@ -39,9 +39,13 @@ El `.msi` se compila con WiX Toolset 3.14.1 (descarga fijada por SHA-256 en `bui
 1. `instalar.ps1` copia la aplicación en `%LOCALAPPDATA%\ScanWiFiJoshBen\app`.
 2. Crea un inicio automático al iniciar sesión apuntando a `pythonw.exe -m scanwifi.desktop --no-browser --strict-port` (sin consola).
 3. Inicia el backend local en `http://127.0.0.1:8765` y comprueba `/api/health`.
-4. Abre Microsoft Edge en `http://127.0.0.1:8765/?instalar=1` para que el usuario pulse **Instalar aplicación**.
-5. La PWA instalada se abre en ventana propia (`display: standalone`), con icono en Inicio y barra de tareas.
-6. Registra la entrada de desinstalación por usuario en `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ScanWiFiJoshBen` y accesos directos en Inicio.
+4. Abre Microsoft Edge en `http://127.0.0.1:8765/?instalar=1` para que el usuario pulse **Instalar aplicación**. Esa pestaña es solo el paso de instalación: Edge exige una confirmación manual por seguridad y no permite instalar una PWA silenciosamente desde un instalador.
+5. Crea en Inicio los accesos:
+   - **Abrir Scan WiFi JoshBen**: espera al backend y abre Edge con `--app=http://127.0.0.1:8765/`, una ventana tipo app nativa sin barra de direcciones (funciona ya, incluso antes de instalar la PWA).
+   - **Instalar Scan WiFi JoshBen (abrir en Edge)**: abre la pestaña de instalación PWA en Edge.
+   - En la ruta `.exe`/`.cmd` también hay acceso **Desinstalar Scan WiFi JoshBen**; en MSI la desinstalación se hace desde Configuración → Aplicaciones → Scan WiFi JoshBen.
+6. La PWA instalada desde Edge crea además su propio acceso **Scan WiFi JoshBen** y se abre en ventana propia (`display: standalone`), con icono en Inicio y barra de tareas.
+7. Registra la entrada de desinstalación por usuario en `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ScanWiFiJoshBen` (en MSI la gestiona Windows Installer).
 
 El desinstalador detiene el servicio, elimina inicio automático, accesos directos, registro y archivos de la app, y pregunta si conservar `data\` y `logs\`. La PWA instalada en Edge se quita desde `edge://apps` o Configuración de Windows → Aplicaciones.
 

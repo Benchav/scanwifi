@@ -261,6 +261,26 @@
   background: rgba(123, 177, 208, 0.06);
 }
 
+.pwa-steps {
+  margin: 0;
+  padding: 0 0 0 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.pwa-steps li::marker {
+  color: var(--green);
+  font-weight: 700;
+}
+
+.pwa-steps strong {
+  color: var(--text);
+}
+
 .pwa-card__actions {
   display: flex;
   align-items: center;

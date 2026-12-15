@@ -41,11 +41,19 @@
     <DirectoryRef Id="AppProgramsFolder">
       <Component Id="StartMenuShortcut" Guid="{3E4F5A6B-7C8D-4E9F-A0B1-C2D3E4F5A6B7}">
         <Shortcut
-          Id="InstallPwaShortcut"
-          Name="Instalar Scan WiFi JoshBen (PWA)"
-          Description="Abrir la instalacion PWA en Microsoft Edge"
+          Id="OpenAppShortcut"
+          Name="Abrir Scan WiFi JoshBen"
+          Description="Abrir Scan WiFi JoshBen en una ventana de aplicacion"
           Target="[WindowsFolder]\System32\WindowsPowerShell\v1.0\powershell.exe"
-          Arguments="-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[INSTALLDIR]pwa-open.ps1&quot;"
+          Arguments="-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[INSTALLDIR]pwa-open.ps1&quot; -Mode app"
+          WorkingDirectory="INSTALLDIR"
+          Icon="ScanWiFiIcon" />
+        <Shortcut
+          Id="InstallPwaShortcut"
+          Name="Instalar Scan WiFi JoshBen (abrir en Edge)"
+          Description="Abrir la pagina de instalacion PWA en Microsoft Edge"
+          Target="[WindowsFolder]\System32\WindowsPowerShell\v1.0\powershell.exe"
+          Arguments="-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[INSTALLDIR]pwa-open.ps1&quot; -Mode install"
           WorkingDirectory="INSTALLDIR"
           Icon="ScanWiFiIcon" />
         <RemoveFolder Id="RemoveAppProgramsFolder" Directory="AppProgramsFolder" On="uninstall" />
@@ -99,7 +107,7 @@
     <CustomAction
       Id="OpenPwaInstaller"
       Directory="INSTALLDIR"
-      ExeCommand="&quot;[WindowsFolder]\System32\WindowsPowerShell\v1.0\powershell.exe&quot; -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[INSTALLDIR]pwa-open.ps1&quot;"
+      ExeCommand="&quot;[WindowsFolder]\System32\WindowsPowerShell\v1.0\powershell.exe&quot; -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[INSTALLDIR]pwa-open.ps1&quot; -Mode install"
       Execute="deferred"
       Impersonate="yes"
       Return="asyncNoWait" />

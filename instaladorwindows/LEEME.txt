@@ -15,8 +15,9 @@ INSTALADORES DE UN SOLO ARCHIVO
    la PWA, inicia el servicio local, crea inicio automatico y accesos
    directos, y no lanza ningun ejecutable propio sin firmar.
    Se instala con doble clic o con: msiexec /i msi\ScanWiFiJoshBen-Setup-0.7.0.msi
-   Despues abre el acceso directo del menu Inicio "Instalar Scan WiFi JoshBen
-   (PWA)" y pulsa "Instalar aplicacion" en Edge.
+   Despues abre el acceso directo del menu Inicio
+   "Instalar Scan WiFi JoshBen (abrir en Edge)" y pulsa "Instalar aplicacion"
+   en Edge, o usa "Abrir Scan WiFi JoshBen" para una ventana tipo app nativa.
 
 2. En equipos sin Smart App Control (o con certificado reconocido):
    exe\ScanWiFiJoshBen-Setup-0.7.0.exe
@@ -44,19 +45,28 @@ INSTALACION
    - Registra la aplicacion en Aplicaciones instaladas de Windows
    - Inicia el panel local en http://127.0.0.1:8765
    - Abre Microsoft Edge en la pantalla de permisos e instalacion
-4. En la ventana de Edge pulsa: "Instalar aplicacion" y confirma.
+4. Edge abre una pestana de instalacion. Esa pestana NO es la app instalada:
+   el navegador exige una confirmacion manual por seguridad.
+   Pulsa "Instalar aplicacion" y confirma el dialogo de Microsoft Edge.
    Si no aparece el boton, abre el menu de Edge:
    ... > Aplicaciones > Instalar este sitio como aplicacion
-5. La PWA quedara instalada como una ventana nativa con icono en Inicio y en
-   la barra de tareas, sin barra de direcciones del navegador.
-6. En la pantalla de permisos de la app revisa:
+5. La PWA quedara instalada como una ventana nativa con icono propio en Inicio
+   y en la barra de tareas, sin barra de direcciones del navegador.
+6. En el menu Inicio > Scan WiFi JoshBen tendras:
+   - "Abrir Scan WiFi JoshBen": abre una ventana tipo app nativa al instante
+     (usa Edge en modo aplicacion y espera al servicio local).
+   - "Instalar Scan WiFi JoshBen (abrir en Edge)": abre la pestana de
+     instalacion PWA en Edge para instalar o reinstalar la app.
+   - "Desinstalar Scan WiFi JoshBen".
+   Tras instalar la PWA, Edge crea ademas su propio acceso "Scan WiFi JoshBen".
+7. En la pantalla de permisos de la app revisa:
    - Acceso a la red local (necesario para escanear)
    - Wi-Fi y ubicacion de Windows (opcional, para redes cercanas)
    - Notificaciones (opcional, para avisar cuando termine un escaneo)
    - Almacenamiento persistente (opcional, para conservar la cache de la app)
 
 Si no se abrio Edge, abre el acceso directo del menu Inicio:
-"Instalar aplicacion (Edge)" o abre manualmente:
+"Instalar Scan WiFi JoshBen (abrir en Edge)" o abre manualmente:
 http://127.0.0.1:8765/?instalar=1
 
 PRIVACIDAD Y PERMISOS

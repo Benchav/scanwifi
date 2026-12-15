@@ -55,7 +55,7 @@ SetupLogging=yes
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Crear acceso directo en el escritorio"; GroupDescription: "Accesos directos:"; Flags: unchecked
+Name: "desktopicon"; Description: "Crear acceso directo en el escritorio (Abrir Scan WiFi JoshBen)"; GroupDescription: "Accesos directos:"; Flags: unchecked
 
 [Files]
 Source: "{#MyAppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -63,13 +63,14 @@ Source: "pwa-stop.ps1"; Flags: dontcopy
 
 [Icons]
 Name: "{userstartup}\Scan WiFi JoshBen.lnk"; Filename: "{app}\runtime\pythonw.exe"; Parameters: "-m scanwifi.desktop --no-browser --strict-port"; WorkingDir: "{app}\runtime"; IconFilename: "{app}\assets\scanwifi.ico"; Comment: "Servicio local de Scan WiFi JoshBen"
-Name: "{group}\Instalar Scan WiFi JoshBen (PWA en Edge)"; Filename: "{commonpf32}\Microsoft\Edge\Application\msedge.exe"; Parameters: "--new-window http://127.0.0.1:8765/?instalar=1"; WorkingDir: "{app}"; IconFilename: "{app}\assets\scanwifi.ico"; Check: EdgeExists
+Name: "{group}\Abrir Scan WiFi JoshBen"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\pwa-open.ps1"" -Mode app"; WorkingDir: "{app}"; IconFilename: "{app}\assets\scanwifi.ico"; Comment: "Abrir Scan WiFi JoshBen en una ventana de aplicacion"
+Name: "{group}\Instalar Scan WiFi JoshBen (abrir en Edge)"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\pwa-open.ps1"" -Mode install"; WorkingDir: "{app}"; IconFilename: "{app}\assets\scanwifi.ico"; Comment: "Abrir la pagina de instalacion PWA en Microsoft Edge"
 Name: "{group}\Desinstalar Scan WiFi JoshBen"; Filename: "{uninstallexe}"
-Name: "{userdesktop}\Instalar Scan WiFi JoshBen (PWA)"; Filename: "{commonpf32}\Microsoft\Edge\Application\msedge.exe"; Parameters: "--new-window http://127.0.0.1:8765/?instalar=1"; WorkingDir: "{app}"; IconFilename: "{app}\assets\scanwifi.ico"; Tasks: desktopicon; Check: EdgeExists
+Name: "{userdesktop}\Abrir Scan WiFi JoshBen"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\pwa-open.ps1"" -Mode app"; WorkingDir: "{app}"; IconFilename: "{app}\assets\scanwifi.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\runtime\pythonw.exe"; Parameters: "-m scanwifi.desktop --no-browser --strict-port"; WorkingDir: "{app}\runtime"; Flags: nowait runhidden; StatusMsg: "Iniciando servicio local..."
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\pwa-open.ps1"""; Flags: nowait runhidden skipifsilent; StatusMsg: "Preparando Microsoft Edge..."
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\pwa-open.ps1"" -Mode install"; Flags: nowait runhidden skipifsilent; StatusMsg: "Preparando Microsoft Edge..."
 
 [UninstallRun]
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\pwa-stop.ps1"""; RunOnceId: "StopScanWiFiPwaService"; Flags: runhidden
@@ -78,11 +79,6 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -N
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\ScanWiFiJoshBen"; Flags: deletekey
 
 [Code]
-function EdgeExists(): Boolean;
-begin
-  Result := FileExists(ExpandConstant('{commonpf32}\Microsoft\Edge\Application\msedge.exe'));
-end;
-
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;

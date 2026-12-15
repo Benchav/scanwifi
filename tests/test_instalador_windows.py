@@ -69,6 +69,10 @@ def test_single_exe_installer_uses_signed_pwa_runtime_only() -> None:
     assert 'Filename: "{app}\\runtime\\pythonw.exe"' in iss
     assert "-m scanwifi.desktop --no-browser --strict-port" in iss
     assert "pwa-open.ps1" in iss
+    assert "-Mode app" in iss
+    assert "-Mode install" in iss
+    assert "Abrir Scan WiFi JoshBen" in iss
+    assert "Instalar Scan WiFi JoshBen (abrir en Edge)" in iss
     assert "pwa-stop.ps1" in iss
     assert "ExtractTemporaryFile('pwa-stop.ps1')" in iss
     assert 'Filename: "{app}\\ScanWiFiJoshBen.exe"' not in iss
@@ -90,6 +94,8 @@ def test_inno_helper_scripts_are_ascii_and_guard_smart_app_control() -> None:
     assert "http://127.0.0.1:8765/api/health" in open_script
     assert "http://127.0.0.1:8765/?instalar=1" in open_script
     assert "msedge.exe" in open_script
+    assert "ValidateSet(\"install\", \"app\")" in open_script
+    assert "--app=$baseUrl" in open_script
 
 
 def test_msi_installer_builds_with_wix_and_avoids_unsigned_binary() -> None:
@@ -109,6 +115,10 @@ def test_msi_installer_builds_with_wix_and_avoids_unsigned_binary() -> None:
     assert 'Target="[INSTALLDIR]runtime\\pythonw.exe"' in wxs
     assert "-m scanwifi.desktop --no-browser --strict-port" in wxs
     assert "pwa-open.ps1" in wxs
+    assert "Abrir Scan WiFi JoshBen" in wxs
+    assert "Instalar Scan WiFi JoshBen (abrir en Edge)" in wxs
+    assert "-Mode app" in wxs
+    assert "-Mode install" in wxs
     assert "StopBackendBeforeInstall" in wxs
     assert "StopBackendBeforeUninstall" in wxs
     assert 'Id="StartupFolder"' in wxs

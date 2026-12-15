@@ -1,5 +1,11 @@
-# Wait for the signed local backend and open the PWA install page in Microsoft Edge.
+# Wait for the signed local backend and open Scan WiFi JoshBen in Edge.
+param(
+    [ValidateSet("install", "app")]
+    [string]$Mode = "install"
+)
+
 $ErrorActionPreference = "SilentlyContinue"
+$baseUrl = "http://127.0.0.1:8765/"
 $healthUrl = "http://127.0.0.1:8765/api/health"
 $installUrl = "http://127.0.0.1:8765/?instalar=1"
 $ready = $false
@@ -25,9 +31,18 @@ if ($env:ProgramFiles) {
     $candidates += (Join-Path $env:ProgramFiles "Microsoft\Edge\Application\msedge.exe")
 }
 $edge = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
-if ($edge) {
-    Start-Process -FilePath $edge -ArgumentList "--new-window", $installUrl
+
+if ($Mode -eq "app") {
+    if ($edge) {
+        Start-Process -FilePath $edge -ArgumentList "--app=$baseUrl"
+    } else {
+        Start-Process $baseUrl
+    }
 } else {
-    Start-Process $installUrl
+    if ($edge) {
+        Start-Process -FilePath $edge -ArgumentList "--new-window", $installUrl
+    } else {
+        Start-Process $installUrl
+    }
 }
 exit 0

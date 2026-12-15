@@ -124,17 +124,23 @@ try {
     New-Item -ItemType Directory -Path $startMenuFolder -Force | Out-Null
     $edgePath = Find-Edge
     $installUrl = "http://127.0.0.1:$Port/?instalar=1"
+    $powershellPath = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+    $openScript = Join-Path $AppDir "pwa-open.ps1"
 
-    $pwaShortcut = $shell.CreateShortcut((Join-Path $startMenuFolder "Instalar aplicacion (Edge).lnk"))
-    if ($edgePath) {
-        $pwaShortcut.TargetPath = $edgePath
-        $pwaShortcut.Arguments = "--new-window $installUrl"
-    } else {
-        $pwaShortcut.TargetPath = $installUrl
-    }
-    $pwaShortcut.WorkingDirectory = $InstallRoot
+    $appShortcut = $shell.CreateShortcut((Join-Path $startMenuFolder "Abrir Scan WiFi JoshBen.lnk"))
+    $appShortcut.TargetPath = $powershellPath
+    $appShortcut.Arguments = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$openScript`" -Mode app"
+    $appShortcut.WorkingDirectory = $AppDir
+    $appShortcut.IconLocation = (Join-Path $AssetsDir "scanwifi.ico") + ",0"
+    $appShortcut.Description = "Abrir Scan WiFi JoshBen en una ventana de aplicacion"
+    $appShortcut.Save()
+
+    $pwaShortcut = $shell.CreateShortcut((Join-Path $startMenuFolder "Instalar Scan WiFi JoshBen (abrir en Edge).lnk"))
+    $pwaShortcut.TargetPath = $powershellPath
+    $pwaShortcut.Arguments = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$openScript`" -Mode install"
+    $pwaShortcut.WorkingDirectory = $AppDir
     $pwaShortcut.IconLocation = (Join-Path $AssetsDir "scanwifi.ico") + ",0"
-    $pwaShortcut.Description = "Abrir la instalacion de Scan WiFi JoshBen como aplicacion PWA"
+    $pwaShortcut.Description = "Abrir la pagina de instalacion PWA en Microsoft Edge"
     $pwaShortcut.Save()
 
     $uninstallShortcut = $shell.CreateShortcut((Join-Path $startMenuFolder "Desinstalar Scan WiFi JoshBen.lnk"))
@@ -198,9 +204,11 @@ try {
     Write-Host "  Datos e historial en:    $(Join-Path $InstallRoot 'data')"
     Write-Host "  Inicio automatico:       activado al iniciar sesion"
     Write-Host ""
-    Write-Host "  Para instalar la ventana nativa PWA: pulsa 'Instalar aplicacion' en Edge." -ForegroundColor Cyan
+    Write-Host "  Edge abre la pestana de instalacion (no es la app instalada): pulsa 'Instalar aplicacion'." -ForegroundColor Cyan
     Write-Host "  Si Edge no muestra el boton, abre: Configuracion del sitio > Aplicaciones > Instalar." -ForegroundColor Cyan
-    Write-Host "  Tambien puedes abrir el acceso directo del menu Inicio: 'Instalar aplicacion (Edge)'." -ForegroundColor Cyan
+    Write-Host "  Accesos en Inicio > Scan WiFi JoshBen:" -ForegroundColor Cyan
+    Write-Host "    - 'Abrir Scan WiFi JoshBen': ventana de app nativa al instante." -ForegroundColor Cyan
+    Write-Host "    - 'Instalar Scan WiFi JoshBen (abrir en Edge)': pestana de instalacion PWA." -ForegroundColor Cyan
     Write-Host ""
 
     if (-not $NoLaunch) {

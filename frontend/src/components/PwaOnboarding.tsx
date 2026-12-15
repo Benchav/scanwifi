@@ -258,8 +258,8 @@ export function PwaOnboarding({
                 <MonitorPlay size={18} />
               </span>
               <div>
-                <h3>Instalar como aplicación</h3>
-                <span className="pwa-card__eyebrow">Ventana nativa sin navegador</span>
+                <h3>Instalar como aplicación nativa</h3>
+                <span className="pwa-card__eyebrow">Paso final en Microsoft Edge</span>
               </div>
               {pwa.standalone && (
                 <span className="pwa-state is-ok">
@@ -268,9 +268,22 @@ export function PwaOnboarding({
               )}
             </div>
             <p>
-              Instala Scan WiFi JoshBen como PWA desde Microsoft Edge. Se abrirá en su propia
-              ventana, con icono en Inicio, barra de tareas y accesos directos.
+              Edge exige una confirmación manual por seguridad para instalar una PWA. Esta
+              pestaña es solo el paso de instalación; no es la aplicación instalada.
             </p>
+            {!pwa.standalone && !pwa.installed && (
+              <ol className="pwa-steps">
+                <li>
+                  Pulsa <strong>Instalar aplicación</strong> y acepta el diálogo de Microsoft
+                  Edge.
+                </li>
+                <li>La app se abrirá en su propia ventana, sin barra de direcciones.</li>
+                <li>
+                  Después ábrela desde Inicio → <strong>Scan WiFi JoshBen</strong> o con el
+                  acceso <strong>Abrir Scan WiFi JoshBen</strong>.
+                </li>
+              </ol>
+            )}
             {pwa.standalone ? (
               <div className="pwa-check">
                 <CheckCircle2 size={16} /> Ya estás usando la aplicación instalada.

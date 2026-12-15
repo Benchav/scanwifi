@@ -13,6 +13,7 @@ import psutil
 
 from scanwifi.discovery.arp_table import normalize_mac
 from scanwifi.domain.models import NetworkContext
+from scanwifi.process_utils import hidden_process_creationflags
 
 
 def _primary_outbound_ip() -> str | None:
@@ -42,6 +43,7 @@ def _detect_windows_gateway(local_ip: str) -> str | None:
             errors="ignore",
             timeout=3,
             check=False,
+            creationflags=hidden_process_creationflags(),
         )
         if not proc.stdout:
             return None
@@ -82,6 +84,7 @@ def _detect_posix_gateway() -> str | None:
             errors="ignore",
             timeout=3,
             check=False,
+            creationflags=hidden_process_creationflags(),
         )
         match = re.search(r"default via (\d+\.\d+\.\d+\.\d+)", proc.stdout)
         if match:
@@ -97,6 +100,7 @@ def _detect_posix_gateway() -> str | None:
             errors="ignore",
             timeout=3,
             check=False,
+            creationflags=hidden_process_creationflags(),
         )
         match = re.search(r"gateway:\s*(\d+\.\d+\.\d+\.\d+)", proc.stdout)
         if match:
@@ -228,6 +232,7 @@ def detect_dns_servers() -> list[str]:
                 errors="ignore",
                 timeout=5,
                 check=False,
+                creationflags=hidden_process_creationflags(),
             )
             lines = (proc.stdout or "").splitlines()
             collecting = False
@@ -265,6 +270,7 @@ def detect_dns_servers() -> list[str]:
                 errors="ignore",
                 timeout=5,
                 check=False,
+                creationflags=hidden_process_creationflags(),
             )
             for line in (proc.stdout or "").splitlines():
                 stripped = line.strip()

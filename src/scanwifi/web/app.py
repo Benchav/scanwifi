@@ -55,6 +55,7 @@ from scanwifi.engine.pipeline import (
     recount_report,
 )
 from scanwifi.output.exporters import CsvExporter, JsonExporter, MarkdownExporter
+from scanwifi.process_utils import hidden_process_creationflags
 from scanwifi.router import RouterClient, RouterCredentials, RouterManager
 from scanwifi.storage.sqlite_repo import SqliteTrustRepository
 from scanwifi.web.jobs import (
@@ -142,6 +143,7 @@ def _npcap_present() -> bool:
             errors="ignore",
             timeout=3,
             check=False,
+            creationflags=hidden_process_creationflags(),
         )
         return "RUNNING" in (proc.stdout or "").upper()
     except (OSError, subprocess.SubprocessError):

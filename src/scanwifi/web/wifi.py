@@ -14,6 +14,7 @@ from dataclasses import dataclass
 
 import segno
 
+from scanwifi.process_utils import hidden_process_creationflags
 from scanwifi.web.schemas import WifiNetwork, WifiStatus
 
 _CACHE_LOCK = threading.Lock()
@@ -89,13 +90,12 @@ def _decode_netsh_output(raw: bytes) -> str:
 
 
 def _run_netsh(*args: str, timeout: float = 8.0) -> str:
-    creationflags = 0x08000000 if platform.system().lower() == "windows" else 0
     proc = subprocess.run(
         ["netsh", "wlan", *args],
         capture_output=True,
         timeout=timeout,
         check=False,
-        creationflags=creationflags,
+        creationflags=hidden_process_creationflags(),
     )
     return _decode_netsh_output(proc.stdout or b"")
 
@@ -321,6 +321,7 @@ def _get_linux_wifi_secret(ssid: str, status: WifiStatus) -> WifiSecret:
             check=False,
             text=True,
             errors="ignore",
+            creationflags=hidden_process_creationflags(),
         )
         connection_name: str | None = None
         for line in (active.stdout or "").splitlines():
@@ -344,6 +345,7 @@ def _get_linux_wifi_secret(ssid: str, status: WifiStatus) -> WifiSecret:
                 check=False,
                 text=True,
                 errors="ignore",
+                creationflags=hidden_process_creationflags(),
             )
             password = (psk.stdout or "").strip()
             if password:
@@ -478,6 +480,7 @@ def _detect_linux_wifi(include_nearby: bool) -> WifiStatus:
             check=False,
             text=True,
             errors="ignore",
+            creationflags=hidden_process_creationflags(),
         )
     except (OSError, subprocess.SubprocessError):
         return WifiStatus(

@@ -7,6 +7,8 @@ import platform
 import re
 import subprocess
 
+from scanwifi.process_utils import hidden_process_creationflags
+
 MAC_PATTERN = re.compile(r"([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}")
 IPV4_PATTERN = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
 
@@ -96,6 +98,7 @@ def read_arp_table(subnet_cidr: str | None = None) -> dict[str, str]:
             errors="ignore",
             timeout=5,
             check=False,
+            creationflags=hidden_process_creationflags(),
         )
         return _parse_arp_output(proc.stdout or "", subnet)
     except OSError:

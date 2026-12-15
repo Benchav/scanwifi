@@ -16,6 +16,7 @@ from scanwifi.config import ScanConfig
 from scanwifi.discovery.arp_table import normalize_mac, read_arp_table
 from scanwifi.discovery.nmap_provider import nmap_available, nmap_sweep
 from scanwifi.domain.models import HostCandidate, NetworkContext
+from scanwifi.process_utils import hidden_process_creationflags
 
 TTL_PATTERN = re.compile(r"ttl[=:]\s*(\d+)", re.IGNORECASE)
 MAX_SWEEP_HOSTS = 1024
@@ -101,6 +102,7 @@ async def _icmp_ping(ip: str) -> tuple[bool, int | None]:
             *args,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
+            creationflags=hidden_process_creationflags(),
         )
         stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=1.0)
         text = stdout.decode(errors="ignore")

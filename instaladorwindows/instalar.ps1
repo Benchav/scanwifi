@@ -110,15 +110,10 @@ try {
     Set-Content -Path (Join-Path $InstallRoot "Desinstalar.cmd") -Value $uninstallCmd -Encoding ASCII
 
     $shell = New-Object -ComObject WScript.Shell
-    $startupDir = [Environment]::GetFolderPath("Startup")
-    $startupShortcut = $shell.CreateShortcut((Join-Path $startupDir "Scan WiFi JoshBen.lnk"))
-    $startupShortcut.TargetPath = Join-Path $RuntimeDir "pythonw.exe"
-    $startupShortcut.Arguments = "-m scanwifi.desktop --no-browser --strict-port"
-    $startupShortcut.WorkingDirectory = $RuntimeDir
-    $startupShortcut.IconLocation = (Join-Path $AssetsDir "scanwifi.ico") + ",0"
-    $startupShortcut.Description = "Servicio local de Scan WiFi JoshBen"
-    $startupShortcut.WindowStyle = 1
-    $startupShortcut.Save()
+    $legacyStartupShortcut = Join-Path ([Environment]::GetFolderPath("Startup")) "Scan WiFi JoshBen.lnk"
+    if (Test-Path $legacyStartupShortcut) {
+        Remove-Item -Path $legacyStartupShortcut -Force -ErrorAction SilentlyContinue
+    }
 
     $startMenuFolder = Join-Path ([Environment]::GetFolderPath("Programs")) "Scan WiFi JoshBen"
     New-Item -ItemType Directory -Path $startMenuFolder -Force | Out-Null
@@ -142,6 +137,13 @@ try {
     $pwaShortcut.IconLocation = (Join-Path $AssetsDir "scanwifi.ico") + ",0"
     $pwaShortcut.Description = "Abrir la pagina de instalacion PWA en Microsoft Edge"
     $pwaShortcut.Save()
+
+    $protocolKey = "HKCU:\Software\Classes\scanwifi"
+    New-Item -Path "$protocolKey\shell\open\command" -Force | Out-Null
+    Set-Item -Path $protocolKey -Value "URL:Scan WiFi JoshBen Protocol"
+    New-ItemProperty -Path $protocolKey -Name "URL Protocol" -Value "" -PropertyType String -Force | Out-Null
+    $protocolCommand = "`"$powershellPath`" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$openScript`" -Mode service -Protocol `"%1`""
+    Set-Item -Path "$protocolKey\shell\open\command" -Value $protocolCommand
 
     $uninstallShortcut = $shell.CreateShortcut((Join-Path $startMenuFolder "Desinstalar Scan WiFi JoshBen.lnk"))
     $uninstallShortcut.TargetPath = Join-Path $InstallRoot "Desinstalar.cmd"
@@ -202,7 +204,7 @@ try {
     Write-Host "  Instalacion completada." -ForegroundColor Green
     Write-Host "  Aplicacion instalada en: $InstallRoot"
     Write-Host "  Datos e historial en:    $(Join-Path $InstallRoot 'data')"
-    Write-Host "  Inicio automatico:       activado al iniciar sesion"
+    Write-Host "  Inicio automatico:       desactivado (backend solo bajo demanda)"
     Write-Host ""
     Write-Host "  Edge abre la pestana de instalacion (no es la app instalada): pulsa 'Instalar aplicacion'." -ForegroundColor Cyan
     Write-Host "  Si Edge no muestra el boton, abre: Configuracion del sitio > Aplicaciones > Instalar." -ForegroundColor Cyan

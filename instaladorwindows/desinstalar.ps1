@@ -60,6 +60,11 @@ try {
         Remove-Item -Path $uninstallKey -Recurse -Force -ErrorAction SilentlyContinue
     }
 
+    $protocolKey = "HKCU:\Software\Classes\scanwifi"
+    if (Test-Path $protocolKey) {
+        Remove-Item -Path $protocolKey -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
     foreach ($name in @("app", "install.json", "Desinstalar.cmd", "LEEME.txt", "instance.json")) {
         $path = Join-Path $InstallRoot $name
         if (Test-Path $path) {

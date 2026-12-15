@@ -133,6 +133,20 @@ def test_signpath_release_workflow_is_wired_and_conditional() -> None:
     assert "windows-latest" in workflow
 
 
+def test_frontend_has_on_demand_backend_reconnect_screen() -> None:
+    screen = (
+        ROOT / "frontend" / "src" / "components" / "ServiceOfflineScreen.tsx"
+    ).read_text(encoding="utf-8")
+    assert "scanwifi://start" in screen
+    assert "Iniciar servicio y conectar" in screen
+    lifecycle = (ROOT / "frontend" / "src" / "hooks" / "useAppLifecycle.ts").read_text(
+        encoding="utf-8"
+    )
+    assert '"/api/health"' in lifecycle
+    assert "window.location.reload()" in lifecycle
+    assert "backendOnline" in lifecycle
+
+
 def test_frontend_uses_explicit_public_ip_lookup() -> None:
     api = (ROOT / "frontend" / "src" / "api.ts").read_text(encoding="utf-8")
     assert "include_public=true" in api

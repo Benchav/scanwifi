@@ -9,6 +9,7 @@ import { KpiCards } from "./components/KpiCards";
 import { NetworkCard } from "./components/NetworkCard";
 import { PwaOnboarding } from "./components/PwaOnboarding";
 import { ScanHero, type ScanMode } from "./components/ScanHero";
+import { ServiceOfflineScreen } from "./components/ServiceOfflineScreen";
 import { SettingsView } from "./components/SettingsView";
 import { Sidebar } from "./components/Sidebar";
 import { SpeedTestCard } from "./components/SpeedTestCard";
@@ -349,7 +350,11 @@ export default function App() {
     return <ClosedScreen />;
   }
 
-  if (dashboard.loading) {
+  if (lifecycle.backendOnline === false && !lifecycle.exiting) {
+    return <ServiceOfflineScreen />;
+  }
+
+  if (lifecycle.backendOnline === null || dashboard.loading) {
     return <LoadingScreen />;
   }
 

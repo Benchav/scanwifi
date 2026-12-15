@@ -21,7 +21,7 @@ instaladorwindows\
     ScanWiFiJoshBen-Setup-0.7.0.msi → instalador MSI único (funciona con Smart App Control activo)
 ```
 
-Ambos instaladores empaquetan `app\` (runtime Python 3.12.10 firmado por la Python Software Foundation + backend + PWA), instalan en `%LOCALAPPDATA%\ScanWiFiJoshBen\app`, crean el inicio automático y accesos directos, inician el servicio local con `pythonw.exe` firmado y abren/normalizan la instalación PWA en Edge. Nunca ejecutan `ScanWiFiJoshBen.exe` sin firmar, por lo que evitan el bloqueo 4551 de Smart App Control sobre la app.
+Ambos instaladores empaquetan `app\` (runtime Python 3.12.10 firmado por la Python Software Foundation + backend + PWA), instalan en `%LOCALAPPDATA%\ScanWiFiJoshBen\app`, crean accesos directos, registran el protocolo local `scanwifi://` y arrancan el backend bajo demanda con `pythonw.exe` firmado. **No crean inicio automático en Windows**: en reposo no hay ningún proceso de Scan WiFi JoshBen ejecutándose. Nunca ejecutan `ScanWiFiJoshBen.exe` sin firmar, por lo que evitan el bloqueo 4551 de Smart App Control sobre la app.
 
 ### Cuál usar
 
@@ -37,17 +37,18 @@ Para firmar el `.exe` y/o `.msi` con un certificado de firma de código reconoci
 El `.msi` se compila con WiX Toolset 3.14.1 (descarga fijada por SHA-256 en `build\cache`). En un equipo con Smart App Control que bloquee el `.exe` exterior sin firmar, usa el `.msi` o `Instalar-ScanWiFi.cmd`.
 
 1. `instalar.ps1` copia la aplicación en `%LOCALAPPDATA%\ScanWiFiJoshBen\app`.
-2. Crea un inicio automático al iniciar sesión apuntando a `pythonw.exe -m scanwifi.desktop --no-browser --strict-port` (sin consola).
+2. No crea inicio automático en Windows; elimina accesos de inicio automático antiguos si existen. El backend arranca únicamente bajo demanda.
 3. Inicia el backend local en `http://127.0.0.1:8765` y comprueba `/api/health`.
 4. Abre Microsoft Edge en `http://127.0.0.1:8765/?instalar=1` para que el usuario pulse **Instalar aplicación**. Esa pestaña es solo el paso de instalación: Edge exige una confirmación manual por seguridad y no permite instalar una PWA silenciosamente desde un instalador.
 5. Crea en Inicio los accesos:
-   - **Abrir Scan WiFi JoshBen**: espera al backend y abre Edge con `--app=http://127.0.0.1:8765/`, una ventana tipo app nativa sin barra de direcciones (funciona ya, incluso antes de instalar la PWA).
+   - **Abrir Scan WiFi JoshBen**: inicia el backend si está detenido, espera `/api/health` y abre Edge con `--app=http://127.0.0.1:8765/`, una ventana tipo app nativa sin barra de direcciones.
    - **Instalar Scan WiFi JoshBen (abrir en Edge)**: abre la pestaña de instalación PWA en Edge.
    - En la ruta `.exe`/`.cmd` también hay acceso **Desinstalar Scan WiFi JoshBen**; en MSI la desinstalación se hace desde Configuración → Aplicaciones → Scan WiFi JoshBen.
 6. La PWA instalada desde Edge crea además su propio acceso **Scan WiFi JoshBen** y se abre en ventana propia (`display: standalone`), con icono en Inicio y barra de tareas.
-7. Registra la entrada de desinstalación por usuario en `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ScanWiFiJoshBen` (en MSI la gestiona Windows Installer).
+7. Registra el protocolo local `scanwifi://` en `HKCU\Software\Classes\scanwifi` para iniciar el backend bajo demanda desde la PWA.
+8. Registra la entrada de desinstalación por usuario en `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ScanWiFiJoshBen` (en MSI la gestiona Windows Installer).
 
-El desinstalador detiene el servicio, elimina inicio automático, accesos directos, registro y archivos de la app, y pregunta si conservar `data\` y `logs\`. La PWA instalada en Edge se quita desde `edge://apps` o Configuración de Windows → Aplicaciones.
+El desinstalador detiene el servicio, elimina accesos directos, protocolo `scanwifi://`, registro y archivos de la app, y pregunta si conservar `data\` y `logs\`. La PWA instalada en Edge se quita desde `edge://apps` o Configuración de Windows → Aplicaciones.
 
 ## Smart App Control y firma
 
@@ -64,7 +65,8 @@ El desinstalador detiene el servicio, elimina inicio automático, accesos direct
 - El backend solo se cierra cuando no queda ningún cliente abierto. Hay un margen de gracia de 3 s para que una recarga de la página pueda registrarse de nuevo y cancelar el cierre.
 - Si el navegador se cierra de forma anormal sin enviar `pagehide`, un watchdog elimina clientes inactivos tras 10 minutos y apaga el servicio.
 - En modo CLI (`scanwifi ui`) el botón no aparece y el endpoint devuelve `409` para no detener servidores de desarrollo.
-- Tras usar **Salir**, el acceso **Abrir Scan WiFi JoshBen** de Inicio inicia el backend si está detenido antes de abrir la ventana de Edge en modo app.
+- Tras usar **Salir** o cerrar la PWA con la X, no queda ningún proceso de la app en ejecución. Al volver a abrir la PWA desde Edge, el shell en caché muestra la pantalla **Servicio local detenido** con el botón **Iniciar servicio y conectar** (`scanwifi://start`); el backend arranca bajo demanda y la app reconecta automáticamente. El acceso **Abrir Scan WiFi JoshBen** de Inicio también inicia el backend si está detenido antes de abrir la ventana de Edge en modo app.
+- Si el backend se inicia pero ninguna ventana conecta en 90 segundos, se apaga automáticamente para no dejar procesos huérfanos.
 
 ## PWA
 
@@ -123,7 +125,7 @@ msiexec /x .\instaladorwindows\msi\ScanWiFiJoshBen-Setup-0.7.0.msi /qn /norestar
 ## Limitaciones honestas
 
 - La instalación de la PWA requiere un clic de confirmación en Edge (`Instalar aplicación`), por seguridad del navegador; no se puede instalar silenciosamente sin políticas administradas.
-- El servicio local debe estar en ejecución para escanear la red; se configura para iniciar con la sesión de Windows.
+- El servicio local debe estar en ejecución para escanear la red; arranca bajo demanda al abrir la app y se detiene al cerrarla. En reposo no consume recursos ni mantiene procesos activos.
 - El navegador no concede acceso directo a `netsh`, a la LAN ni al router; el consentimiento de la app habilita al servicio local, que es quien realiza el escaneo.
 - Para listar redes Wi-Fi cercanas, Windows puede requerir Ubicación activada en Configuración → Privacidad y seguridad → Ubicación.
 - Solo Windows 10/11 x64 con Microsoft Edge.

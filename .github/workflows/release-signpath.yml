@@ -44,10 +44,12 @@ jobs:
       - name: Install Inno Setup
         run: choco install innosetup -y --no-progress
 
-      - name: Run tests and typecheck
-        run: |
-          python -m pytest -q
-          npm --prefix frontend run typecheck
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Typecheck frontend
+        working-directory: frontend
+        run: npm run typecheck
 
       - name: Read project version
         id: version
@@ -152,12 +154,19 @@ jobs:
         run: |
           $files = @(Get-ChildItem -Path signed -Recurse -Filter "*.exe" -File) + @(Get-Item "signed\SHA256SUMS.txt")
           $version = "${{ steps.version.outputs.version }}"
-          $releaseArgs = @("release", "create", "${{ github.ref_name }}") +
-            @($files | ForEach-Object { $_.FullName }) +
-            @(
-              "--title", "Scan WiFi JoshBen $version",
-              "--notes", "Instalador firmado por SignPath Foundation. Politica de firma: docs/code-signing-policy.md. Privacidad: docs/privacy.md.",
-              "--verify-tag"
-            )
-          & gh @releaseArgs
+          $tag = "${{ github.ref_name }}"
+          $assetPaths = @($files | ForEach-Object { $_.FullName })
+          & gh release view $tag --json tagName *> $null
+          if ($LASTEXITCODE -eq 0) {
+            $uploadArgs = @("release", "upload", $tag) + $assetPaths + @("--clobber")
+            & gh @uploadArgs
+          } else {
+            $releaseArgs = @("release", "create", $tag) + $assetPaths +
+              @(
+                "--title", "Scan WiFi JoshBen $version",
+                "--notes", "Instalador firmado por SignPath Foundation. Politica de firma: docs/code-signing-policy.md. Privacidad: docs/privacy.md.",
+                "--verify-tag"
+              )
+            & gh @releaseArgs
+          }
           if ($LASTEXITCODE -ne 0) { throw "No se pudo publicar la release." }

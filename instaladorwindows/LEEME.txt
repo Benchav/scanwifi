@@ -12,8 +12,9 @@ INSTALADORES DE UN SOLO ARCHIVO
    msi\ScanWiFiJoshBen-Setup-0.7.0.msi
    Es un instalador MSI por usuario que usa Windows Installer (componente
    firmado de Windows), instala el runtime oficial firmado de Python 3.12 y
-   la PWA, inicia el servicio local, crea inicio automatico y accesos
-   directos, y no lanza ningun ejecutable propio sin firmar.
+   la PWA, crea accesos directos, registra el protocolo scanwifi:// y arranca
+   el servicio local bajo demanda. No crea inicio automatico: cuando no usas
+   la app no queda ningun proceso activo.
    Se instala con doble clic o con: msiexec /i msi\ScanWiFiJoshBen-Setup-0.7.0.msi
    Despues abre el acceso directo del menu Inicio
    "Instalar Scan WiFi JoshBen (abrir en Edge)" y pulsa "Instalar aplicacion"
@@ -40,8 +41,9 @@ INSTALACION
 2. Haz doble clic en: Instalar-ScanWiFi.cmd
 3. El instalador:
    - Copia la aplicacion en %LOCALAPPDATA%\ScanWiFiJoshBen\app
-   - Configura el servicio local para iniciar automaticamente al iniciar sesion
+   - No crea inicio automatico: el backend se inicia solo cuando abres la app
    - Crea accesos directos en el menu Inicio
+   - Registra el protocolo local scanwifi:// para arrancar el backend bajo demanda
    - Registra la aplicacion en Aplicaciones instaladas de Windows
    - Inicia el panel local en http://127.0.0.1:8765
    - Abre Microsoft Edge en la pantalla de permisos e instalacion
@@ -77,9 +79,15 @@ SALIR Y CIERRE AUTOMATICO
   que no quedan ventanas abiertas y detiene el servicio local en unos segundos.
 - Si se recarga la pagina, la nueva ventana se registra a tiempo y el servicio
   no se detiene.
-- Despues de salir, para volver a abrir usa el acceso directo "Abrir Scan WiFi
-  JoshBen" en Inicio, que reinicia el servicio si esta detenido, o inicia
-  sesion de nuevo.
+- Despues de salir o cerrar la ventana, no queda ningun proceso de la app.
+- Si abres la PWA instalada con el backend detenido, se muestra la pantalla
+  "El servicio local esta detenido" con el boton "Iniciar servicio y conectar".
+  Ese boton usa el protocolo scanwifi://start (Edge puede pedir confirmacion),
+  arranca el backend bajo demanda y la app reconecta automaticamente.
+- Tambien puedes usar el acceso "Abrir Scan WiFi JoshBen" en Inicio, que
+  inicia el backend si esta detenido y abre la ventana de la app.
+- Si el backend arranca pero ninguna ventana conecta en 90 segundos, se apaga
+  automaticamente para no dejar procesos huerfanos.
 - El acceso "Instalar Scan WiFi JoshBen (abrir en Edge)" solo abre la pagina
   de instalacion PWA; no es la aplicacion instalada.
 

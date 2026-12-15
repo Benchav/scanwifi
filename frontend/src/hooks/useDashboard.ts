@@ -43,6 +43,7 @@ export function useDashboard() {
   const [traffic, setTraffic] = useState<TrafficSample | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [lookingUpPublic, setLookingUpPublic] = useState(false);
   const [scanJob, setScanJob] = useState<JobView | null>(null);
   const [scanProgress, setScanProgress] = useState<JobProgress>(IDLE_PROGRESS);
   const [speedJob, setSpeedJob] = useState<JobView | null>(null);
@@ -133,6 +134,29 @@ export function useDashboard() {
     setNetwork(value);
     return value;
   }, []);
+
+  const lookupPublicInfo = useCallback(async () => {
+    setLookingUpPublic(true);
+    try {
+      const value = await api.network(true);
+      setNetwork(value);
+      if (!value.public_ip) {
+        pushToast(
+          "info",
+          "IP pública no disponible",
+          "El servicio externo de Speedtest.net no respondió.",
+        );
+      }
+    } catch (error) {
+      pushToast(
+        "error",
+        "No se pudo consultar la IP pública",
+        getErrorMessage(error),
+      );
+    } finally {
+      setLookingUpPublic(false);
+    }
+  }, [pushToast]);
 
   const refreshIdentities = useCallback(async () => {
     const value = await api.identities();
@@ -830,6 +854,7 @@ export function useDashboard() {
     traffic,
     loading,
     refreshing,
+    lookingUpPublic,
     scanProgress,
     speedProgress,
     videoProgress,
@@ -838,6 +863,7 @@ export function useDashboard() {
     pushToast,
     dismissToast,
     refreshAll,
+    lookupPublicInfo,
     startScan,
     cancelScan,
     startSpeedTest,

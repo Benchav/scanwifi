@@ -279,6 +279,8 @@ Start-Sleep -Milliseconds 700
         -out $msiPath $mainObj $appFilesObj
     if ($LASTEXITCODE -ne 0) { throw "Fallo light.exe al enlazar el MSI." }
     if (-not (Test-Path $msiPath)) { throw "No se encontro el instalador MSI en $msiPath." }
+    $wixPdb = [System.IO.Path]::ChangeExtension($msiPath, ".wixpdb")
+    if (Test-Path $wixPdb) { Remove-Item -Path $wixPdb -Force -ErrorAction SilentlyContinue }
     if ($CertificateThumbprint) {
         $msiCert = Get-Item "Cert:\CurrentUser\My\$CertificateThumbprint" -ErrorAction SilentlyContinue
         if ($msiCert) {

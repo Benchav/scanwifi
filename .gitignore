@@ -7,6 +7,7 @@ __pycache__/
 dist/
 build/
 instaladorwindows/app/
+*.wixpdb
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/

@@ -361,7 +361,11 @@ export default function App() {
                 traffic={dashboard.traffic}
               />
               <div className="dashboard-grid">
-                <NetworkCard network={dashboard.network} />
+                <NetworkCard
+                  network={dashboard.network}
+                  lookingUpPublic={dashboard.lookingUpPublic}
+                  onLookupPublic={() => void dashboard.lookupPublicInfo()}
+                />
                 <SpeedTestCard
                   latest={dashboard.speedHistory.latest}
                   progress={dashboard.speedProgress}

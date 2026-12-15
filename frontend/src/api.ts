@@ -53,7 +53,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => request<Record<string, unknown>>("/health"),
-  network: () => request<NetworkOverview>("/network"),
+  network: (includePublic = false) =>
+    request<NetworkOverview>(`/network${includePublic ? "?include_public=true" : ""}`),
   wifi: (force = false) => request<WifiStatus>(`/wifi?include_nearby=true&force=${force}`),
   wifiCredentials: () =>
     request<WifiCredentials>("/wifi/credentials", {

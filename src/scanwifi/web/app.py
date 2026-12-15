@@ -426,7 +426,11 @@ def _enrich_report(
     return recount_report(enriched)
 
 
-async def _network_overview(request: Request, include_wifi: bool = True) -> NetworkOverview:
+async def _network_overview(
+    request: Request,
+    include_wifi: bool = True,
+    include_public: bool = False,
+) -> NetworkOverview:
     context_cache: NetworkContextCache = request.app.state.context_cache
     context = await context_cache.get()
     wifi: WifiStatus
@@ -453,7 +457,9 @@ async def _network_overview(request: Request, include_wifi: bool = True) -> Netw
         isp = latest_speed.isp
         source = "speedtest"
 
-    if not public_ip or not isp:
+    # External public-IP/ISP lookup is opt-in so opening the dashboard never
+    # contacts third-party services without an explicit user action.
+    if include_public and (not public_ip or not isp):
         try:
             info = await asyncio.wait_for(get_public_client_info(), timeout=5.0)
         except Exception:
@@ -617,9 +623,17 @@ def create_app(
         }
 
     @app.get("/api/network", response_model=NetworkOverview)
-    async def network(request: Request, include_wifi: bool = False) -> NetworkOverview:
+    async def network(
+        request: Request,
+        include_wifi: bool = False,
+        include_public: bool = False,
+    ) -> NetworkOverview:
         try:
-            return await _network_overview(request, include_wifi=include_wifi)
+            return await _network_overview(
+                request,
+                include_wifi=include_wifi,
+                include_public=include_public,
+            )
         except RuntimeError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 

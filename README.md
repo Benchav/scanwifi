@@ -280,6 +280,16 @@ El panel muestra la evidencia y “Nombre no expuesto” cuando no hay dato real
 - La contraseña Wi-Fi se devuelve solo al pulsar explícitamente el botón, con cabeceras `no-store`, sin guardarse en SQLite, reportes ni logs.
 - El QR contiene la contraseña Wi-Fi; se genera localmente y se limpia de la pantalla al pulsar “Ocultar”.
 - El modo presencia solo sondea IPs de la red local.
+- La consulta de IP pública/proveedor es explícita mediante el botón **Consultar IP pública**; abrir el panel no contacta servicios externos automáticamente.
+
+## Firma de código y privacidad
+
+- Política de firma de código: [docs/code-signing-policy.md](docs/code-signing-policy.md).
+  - **Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).**
+- Política de privacidad: [docs/privacy.md](docs/privacy.md).
+- El workflow [`.github/workflows/release-signpath.yml`](.github/workflows/release-signpath.yml) compila los instaladores desde un tag, solicita la firma del `.exe` a SignPath (cuando las variables y el token están configurados), verifica la firma y publica la release.
+- Guía de solicitud, secretos, variables y configuración de SignPath: [docs/signpath-application.md](docs/signpath-application.md).
+- Mientras no haya firma de SignPath, en Windows con Smart App Control se usa el instalador `.msi` de `instaladorwindows\msi\` o `instaladorwindows\Instalar-ScanWiFi.cmd`.
 
 ## Desarrollo
 
@@ -332,6 +342,9 @@ Documentación adicional:
 - [Desarrollo y pruebas](docs/development.md)
 - [Instalador Windows PWA](docs/instalador-windows-pwa.md)
 - [Versión Windows `.exe`](docs/windows-exe.md)
+- [Política de firma de código](docs/code-signing-policy.md)
+- [Política de privacidad](docs/privacy.md)
+- [Solicitud de firma en SignPath](docs/signpath-application.md)
 
 ## Solución de problemas
 
@@ -345,4 +358,4 @@ Documentación adicional:
 
 ## Licencia
 
-MIT.
+MIT. Consulta [LICENSE](LICENSE), [la política de firma de código](docs/code-signing-policy.md) y [la política de privacidad](docs/privacy.md).

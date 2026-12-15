@@ -318,6 +318,18 @@
   line-height: 1.45;
 }
 
+.network-card__lookup {
+  margin-top: 3px;
+  padding: 0;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.network-card__lookup:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 @media (display-mode: standalone) {
   html,
   body {

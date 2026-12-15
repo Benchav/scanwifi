@@ -47,6 +47,10 @@ jobs:
       - name: Run tests
         run: python -m pytest -q
 
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+
       - name: Typecheck frontend
         working-directory: frontend
         run: npm run typecheck

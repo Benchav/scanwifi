@@ -69,6 +69,20 @@ Si no se abrio Edge, abre el acceso directo del menu Inicio:
 "Instalar Scan WiFi JoshBen (abrir en Edge)" o abre manualmente:
 http://127.0.0.1:8765/?instalar=1
 
+SALIR Y CIERRE AUTOMATICO
+-------------------------
+- El boton "Salir" en la barra superior cierra la ventana y detiene por
+  completo el servicio local, la bandeja y los procesos de la aplicacion.
+- Al cerrar la ventana o pestana de la PWA (boton X), la aplicacion detecta
+  que no quedan ventanas abiertas y detiene el servicio local en unos segundos.
+- Si se recarga la pagina, la nueva ventana se registra a tiempo y el servicio
+  no se detiene.
+- Despues de salir, para volver a abrir usa el acceso directo "Abrir Scan WiFi
+  JoshBen" en Inicio, que reinicia el servicio si esta detenido, o inicia
+  sesion de nuevo.
+- El acceso "Instalar Scan WiFi JoshBen (abrir en Edge)" solo abre la pagina
+  de instalacion PWA; no es la aplicacion instalada.
+
 PRIVACIDAD Y PERMISOS
 ---------------------
 - El panel escucha solo en 127.0.0.1 (este equipo); no se expone en Internet.

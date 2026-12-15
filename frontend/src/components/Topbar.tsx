@@ -1,4 +1,4 @@
-import { Clock3, Download, RefreshCw, ScanLine, ShieldCheck } from "lucide-react";
+import { Clock3, Download, LogOut, RefreshCw, ScanLine, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ViewKey } from "../types";
 
@@ -40,10 +40,13 @@ interface TopbarProps {
   busy: boolean;
   canInstall: boolean;
   installingApp: boolean;
+  canExit: boolean;
+  exitingApp: boolean;
   onRefresh: () => void;
   onScan: () => void;
   onInstallApp: () => void;
   onOpenAppInfo: () => void;
+  onExitApp: () => void;
 }
 
 export function Topbar({
@@ -53,10 +56,13 @@ export function Topbar({
   busy,
   canInstall,
   installingApp,
+  canExit,
+  exitingApp,
   onRefresh,
   onScan,
   onInstallApp,
   onOpenAppInfo,
+  onExitApp,
 }: TopbarProps) {
   const [clock, setClock] = useState(() => new Date());
   useEffect(() => {
@@ -123,6 +129,18 @@ export function Topbar({
           <ScanLine size={17} />
           {scanning ? "Escaneando..." : "Escanear red"}
         </button>
+        {canExit && (
+          <button
+            type="button"
+            className="btn btn--ghost topbar__exit-btn"
+            onClick={onExitApp}
+            disabled={exitingApp}
+            title="Cerrar Scan WiFi JoshBen y detener el servicio local"
+          >
+            <LogOut size={16} />
+            {exitingApp ? "Cerrando..." : "Salir"}
+          </button>
+        )}
       </div>
     </header>
   );

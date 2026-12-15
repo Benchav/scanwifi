@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { DeviceDrawer } from "./components/DeviceDrawer";
 import { DeviceTable } from "./components/DeviceTable";
 import { DevicesView } from "./components/DevicesView";
+import { ExitDialog } from "./components/ExitDialog";
 import { HistoryView } from "./components/HistoryView";
 import { KpiCards } from "./components/KpiCards";
 import { NetworkCard } from "./components/NetworkCard";
@@ -17,6 +18,7 @@ import { TrafficCard } from "./components/TrafficCard";
 import { ValidationPanel } from "./components/ValidationPanel";
 import { VideoQualityView } from "./components/VideoQualityView";
 import { WifiView } from "./components/WifiView";
+import { useAppLifecycle } from "./hooks/useAppLifecycle";
 import { useDashboard } from "./hooks/useDashboard";
 import { usePwa } from "./hooks/usePwa";
 import type { SpeedTestHistory, ViewKey } from "./types";
@@ -38,6 +40,19 @@ function initialViewFromUrl(): ViewKey {
     return candidate as ViewKey;
   }
   return "resumen";
+}
+
+function ClosedScreen() {
+  return (
+    <div className="exit-closed">
+      <img src="/icons/icon-192.png" alt="" className="exit-closed__logo" />
+      <h1>Scan WiFi JoshBen se cerró</h1>
+      <p>
+        El servicio local y los procesos de la aplicación se detuvieron. Ya puedes cerrar esta
+        ventana.
+      </p>
+    </div>
+  );
 }
 
 function LoadingScreen() {
@@ -228,10 +243,12 @@ function SpeedInsights({ history }: { history: SpeedTestHistory }) {
 export default function App() {
   const dashboard = useDashboard();
   const pwa = usePwa();
+  const lifecycle = useAppLifecycle();
   const [view, setView] = useState<ViewKey>(initialViewFromUrl);
   const [mode, setMode] = useState<ScanMode>("completo");
   const [selectedIdentifier, setSelectedIdentifier] = useState<string | null>(null);
   const [showValidation, setShowValidation] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [pendingScan, setPendingScan] = useState<ScanMode | null>(null);
 
   const selectedDevice = useMemo(() => {
@@ -307,6 +324,19 @@ export default function App() {
     });
   }, [openOnboarding, requestInstall]);
 
+  const handleCancelExit = useCallback(() => setShowExitConfirm(false), []);
+
+  const handleConfirmExit = useCallback(() => {
+    void lifecycle.requestExit().catch((error: unknown) => {
+      setShowExitConfirm(false);
+      dashboard.pushToast(
+        "error",
+        "No se pudo cerrar la aplicación",
+        error instanceof Error ? error.message : "Inténtalo de nuevo.",
+      );
+    });
+  }, [dashboard.pushToast, lifecycle.requestExit]);
+
   const handleOpenScan = async (scanId: string) => {
     const report = await dashboard.openScan(scanId);
     if (report) {
@@ -314,6 +344,10 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
   };
+
+  if (lifecycle.closed) {
+    return <ClosedScreen />;
+  }
 
   if (dashboard.loading) {
     return <LoadingScreen />;
@@ -336,10 +370,13 @@ export default function App() {
           busy={busy}
           canInstall={pwa.canInstall}
           installingApp={pwa.installing}
+          canExit={lifecycle.canExit}
+          exitingApp={lifecycle.exiting}
           onRefresh={() => void dashboard.refreshAll(true)}
           onScan={handleScan}
           onInstallApp={handleInstallApp}
           onOpenAppInfo={() => openOnboarding("permissions")}
+          onExitApp={() => setShowExitConfirm(true)}
         />
 
         <main className="content">
@@ -494,6 +531,13 @@ export default function App() {
           onClose={handleCloseOnboarding}
           onGrantNetwork={handleGrantNetwork}
           onRefreshWifi={() => void dashboard.refreshWifi()}
+        />
+      )}
+      {showExitConfirm && (
+        <ExitDialog
+          exiting={lifecycle.exiting}
+          onCancel={handleCancelExit}
+          onConfirm={handleConfirmExit}
         />
       )}
       <ToastHost toasts={dashboard.toasts} onDismiss={dashboard.dismissToast} />

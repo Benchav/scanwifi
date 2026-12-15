@@ -57,6 +57,15 @@ El desinstalador detiene el servicio, elimina inicio automático, accesos direct
 - Zeroconf se instala con sus extensiones `.pyd` eliminadas para forzar el respaldo Python puro, porque Smart App Control puede bloquear extensiones nativas sin firmar. El resto de dependencias nativas necesarias (pydantic-core, psutil, Pillow) cuentan con reputación aceptada en el equipo de pruebas.
 - El instalador `.exe` clásico de Inno Setup sigue disponible en `dist\` para equipos sin Smart App Control, pero no se usa en esta ruta.
 
+## Salir y cierre automático
+
+- El botón **Salir** de la barra superior pide confirmación, llama a `POST /api/app/exit` con la cabecera local `X-ScanWiFi-Action: exit`, detiene Uvicorn, cierra la bandeja, libera el puerto `8765`, elimina `instance.json`, cierra la ventana (`window.close()`) y termina el proceso `pythonw.exe`.
+- El frontend mantiene presencia mediante `POST /api/app/presence/heartbeat?client_id=...` cada 15 s y envía `navigator.sendBeacon` a `/api/app/presence/leave` en `pagehide`/`beforeunload`.
+- El backend solo se cierra cuando no queda ningún cliente abierto. Hay un margen de gracia de 3 s para que una recarga de la página pueda registrarse de nuevo y cancelar el cierre.
+- Si el navegador se cierra de forma anormal sin enviar `pagehide`, un watchdog elimina clientes inactivos tras 10 minutos y apaga el servicio.
+- En modo CLI (`scanwifi ui`) el botón no aparece y el endpoint devuelve `409` para no detener servidores de desarrollo.
+- Tras usar **Salir**, el acceso **Abrir Scan WiFi JoshBen** de Inicio inicia el backend si está detenido antes de abrir la ventana de Edge en modo app.
+
 ## PWA
 
 - `frontend/public/manifest.webmanifest`: nombre, iconos 192/512 y maskable, `display: standalone`, colores, atajos a Resumen/Dispositivos/Wi-Fi.

@@ -11,9 +11,11 @@ import shutil
 import socket
 import subprocess
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import urlparse
 
 import httpx
 import psutil
@@ -66,6 +68,7 @@ from scanwifi.web.jobs import (
     SpeedTestJobManager,
     VideoTestJobManager,
 )
+from scanwifi.web.lifecycle import AppLifecycle
 from scanwifi.web.name_resolution import probe_device_names
 from scanwifi.web.presence import PresenceManager
 from scanwifi.web.schemas import (
@@ -555,6 +558,7 @@ def _job_error(exc: JobBusyError) -> HTTPException:
 def create_app(
     db_path: Path | None = None,
     static_dir: Path | None = None,
+    exit_callback: Callable[[], None] | None = None,
 ) -> FastAPI:
     """Build the local dashboard application."""
     resolved_db = Path(db_path) if db_path is not None else DEFAULT_DB_PATH
@@ -606,6 +610,7 @@ def create_app(
     app.state.presence_manager = PresenceManager()
     app.state.context_cache = NetworkContextCache()
     app.state.traffic_monitor = TrafficMonitor()
+    app.state.lifecycle = AppLifecycle(exit_callback=exit_callback)
 
     @app.get("/api/health")
     async def health() -> dict[str, Any]:
@@ -622,7 +627,42 @@ def create_app(
             "scans": len(scan_manager.jobs),
             "speedtests": len(speed_manager.jobs),
             "video_tests": len(video_manager.jobs),
+            "can_exit": app.state.lifecycle.available,
         }
+
+    @app.post("/api/app/presence/heartbeat")
+    async def app_presence_heartbeat(
+        client_id: str = Query(..., min_length=1, max_length=128),
+    ) -> dict[str, bool]:
+        lifecycle: AppLifecycle = app.state.lifecycle
+        return {"tracked": lifecycle.heartbeat(client_id)}
+
+    @app.post("/api/app/presence/leave")
+    async def app_presence_leave(
+        client_id: str = Query(..., min_length=1, max_length=128),
+    ) -> dict[str, bool]:
+        lifecycle: AppLifecycle = app.state.lifecycle
+        return {"tracked": lifecycle.leave(client_id)}
+
+    @app.post("/api/app/exit")
+    async def app_exit(request: Request) -> dict[str, Any]:
+        if request.headers.get("x-scanwifi-action") != "exit":
+            raise HTTPException(
+                status_code=400,
+                detail="Confirmacion requerida para cerrar la aplicacion.",
+            )
+        origin = request.headers.get("origin")
+        if origin:
+            parsed = urlparse(origin)
+            if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost"}:
+                raise HTTPException(status_code=403, detail="Origen no permitido.")
+        lifecycle: AppLifecycle = app.state.lifecycle
+        if not lifecycle.request_exit():
+            raise HTTPException(
+                status_code=409,
+                detail="Salir solo esta disponible en la aplicacion de escritorio instalada.",
+            )
+        return {"ok": True, "message": "Cerrando Scan WiFi JoshBen..."}
 
     @app.get("/api/network", response_model=NetworkOverview)
     async def network(

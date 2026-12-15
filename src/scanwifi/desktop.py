@@ -295,12 +295,37 @@ class DesktopServer:
         self.url = f"http://{host}:{preferred_port}"
         self._server: Any | None = None
         self._thread: threading.Thread | None = None
+        self._application: Any | None = None
+        self._tray_icon: Any | None = None
+        self._exit_event = threading.Event()
+
+    @property
+    def exit_requested(self) -> bool:
+        return self._exit_event.is_set()
+
+    def attach_tray(self, icon: Any) -> None:
+        self._tray_icon = icon
+
+    def request_exit(self) -> None:
+        """Request a clean exit of the HTTP server and tray message loop."""
+        if self._exit_event.is_set():
+            return
+        self._exit_event.set()
+        logging.getLogger("scanwifi.desktop").info("Cierre solicitado desde el panel o bandeja")
+        server = self._server
+        if server is not None:
+            server.should_exit = True
+        icon = self._tray_icon
+        if icon is not None:
+            with contextlib.suppress(Exception):
+                icon.stop()
 
     def start(self) -> str:
         import uvicorn
 
         from scanwifi.web.app import create_app
 
+        self._exit_event.clear()
         data_dir = self.data_dir / "data"
         data_dir.mkdir(parents=True, exist_ok=True)
         if self.strict_port:
@@ -314,7 +339,8 @@ class DesktopServer:
             self.port = find_free_port(self.host, self.preferred_port)
         self.url = f"http://{self.host}:{self.port}"
         db_path = data_dir / "scanwifi.db"
-        application = create_app(db_path=db_path)
+        application = create_app(db_path=db_path, exit_callback=self.request_exit)
+        self._application = application
         config = uvicorn.Config(
             application,
             host=self.host,
@@ -356,6 +382,12 @@ class DesktopServer:
         thread = self._thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=8.0)
+        application = self._application
+        if application is not None:
+            lifecycle = getattr(application.state, "lifecycle", None)
+            if lifecycle is not None:
+                lifecycle.shutdown()
+            self._application = None
         self._server = None
         self._thread = None
         _remove_instance_file(self.data_dir, self.port)
@@ -391,10 +423,9 @@ def run_tray(server: DesktopServer) -> None:
             _show_message_box(APP_NAME, f"No se pudo reiniciar el servicio local.\n\n{exc}")
 
     def on_quit(icon: Any, item: Any) -> None:
-        del item
+        del icon, item
         logging.getLogger("scanwifi.desktop").info("Solicitado cierre desde bandeja")
-        server.stop()
-        icon.stop()
+        server.request_exit()
 
     menu = pystray.Menu(
         pystray.MenuItem("Abrir panel", on_open, default=True),
@@ -404,6 +435,7 @@ def run_tray(server: DesktopServer) -> None:
         pystray.MenuItem("Detener y salir", on_quit),
     )
     icon = pystray.Icon(APP_ID, icon_image, APP_NAME, menu)
+    server.attach_tray(icon)
     icon.run()
 
 
@@ -472,7 +504,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"{APP_NAME} disponible en {url}")
                 print("Presiona Ctrl+C para detener.")
             try:
-                while True:
+                while not server.exit_requested:
                     time.sleep(0.5)
             except KeyboardInterrupt:
                 logger.info("Detencion solicitada por teclado")
@@ -491,7 +523,7 @@ def main(argv: list[str] | None = None) -> int:
             if not args.no_browser:
                 webbrowser.open(url)
             try:
-                while True:
+                while not server.exit_requested:
                     time.sleep(0.5)
             except KeyboardInterrupt:
                 pass

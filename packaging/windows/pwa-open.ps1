@@ -1,4 +1,4 @@
-# Wait for the signed local backend and open Scan WiFi JoshBen in Edge.
+# Wait for the signed local backend (starting it if needed) and open Scan WiFi JoshBen in Edge.
 param(
     [ValidateSet("install", "app")]
     [string]$Mode = "install"
@@ -8,18 +8,41 @@ $ErrorActionPreference = "SilentlyContinue"
 $baseUrl = "http://127.0.0.1:8765/"
 $healthUrl = "http://127.0.0.1:8765/api/health"
 $installUrl = "http://127.0.0.1:8765/?instalar=1"
-$ready = $false
-for ($attempt = 0; $attempt -lt 60; $attempt++) {
+
+function Test-BackendReady {
     try {
         $health = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2
-        if ($health.status -eq "ok") {
-            $ready = $true
-            break
-        }
+        return ($health.status -eq "ok")
     } catch {
-        # Backend still starting.
+        return $false
     }
-    Start-Sleep -Milliseconds 500
+}
+
+$ready = $false
+for ($attempt = 0; $attempt -lt 3; $attempt++) {
+    if (Test-BackendReady) {
+        $ready = $true
+        break
+    }
+    Start-Sleep -Milliseconds 350
+}
+
+if (-not $ready) {
+    $appDir = $PSScriptRoot
+    $runtimeDir = Join-Path $appDir "runtime"
+    $pythonw = Join-Path $runtimeDir "pythonw.exe"
+    if (Test-Path $pythonw) {
+        Start-Process -FilePath $pythonw `
+            -ArgumentList "-m", "scanwifi.desktop", "--no-browser", "--strict-port" `
+            -WorkingDirectory $runtimeDir -WindowStyle Hidden | Out-Null
+        for ($attempt = 0; $attempt -lt 80; $attempt++) {
+            if (Test-BackendReady) {
+                $ready = $true
+                break
+            }
+            Start-Sleep -Milliseconds 500
+        }
+    }
 }
 if (-not $ready) { exit 1 }
 

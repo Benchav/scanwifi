@@ -16,10 +16,25 @@ instaladorwindows\
     assets\scanwifi.ico
     VERSION.txt
   exe\
-    ScanWiFiJoshBen-Setup-0.7.0.exe → instalador .exe clásico autocontenido
+    ScanWiFiJoshBen-Setup-0.7.0.exe → instalador Inno Setup único (equipos sin SAC o firmado)
+  msi\
+    ScanWiFiJoshBen-Setup-0.7.0.msi → instalador MSI único (funciona con Smart App Control activo)
 ```
 
-El `.exe` de `instaladorwindows\exe\` es el instalador Inno Setup autocontenido para compartir como archivo único. Funciona en Windows 10/11 x64 sin Smart App Control activo o con firma de código reconocida; en un equipo con Smart App Control activo Windows puede bloquearlo por no estar firmado, por lo que en ese caso debe usarse `Instalar-ScanWiFi.cmd` (ruta PWA) o firmar el `.exe`.
+Ambos instaladores empaquetan `app\` (runtime Python 3.12.10 firmado por la Python Software Foundation + backend + PWA), instalan en `%LOCALAPPDATA%\ScanWiFiJoshBen\app`, crean el inicio automático y accesos directos, inician el servicio local con `pythonw.exe` firmado y abren/normalizan la instalación PWA en Edge. Nunca ejecutan `ScanWiFiJoshBen.exe` sin firmar, por lo que evitan el bloqueo 4551 de Smart App Control sobre la app.
+
+### Cuál usar
+
+- **`.msi`** (`instaladorwindows\msi\ScanWiFiJoshBen-Setup-0.7.0.msi`): recomendado para Windows 10/11 con **Smart App Control activo**. Windows Installer (`msiexec.exe`, firmado por Microsoft) ejecuta el paquete; las acciones personalizadas usan PowerShell de Windows y `pythonw.exe` firmado. Verificado en este PC con SAC activo: instala, inicia el servicio, crea accesos directos, desinstala y conserva `data\`.
+- **`.exe`** (`instaladorwindows\exe\ScanWiFiJoshBen-Setup-0.7.0.exe`): instalador Inno Setup para compartir como `.exe` con equipos Windows 10/11 **sin Smart App Control activo**, o tras firmarlo con un certificado reconocido. El `.exe` exterior no está firmado y Smart App Control lo bloquea antes de abrirlo (código 4551).
+
+Para firmar el `.exe` y/o `.msi` con un certificado de firma de código reconocido instalado en `Cert:\CurrentUser\My`:
+
+```powershell
+.\scripts\build_instaladorwindows.ps1 -CertificateThumbprint "<THUMBPRINT>"
+```
+
+El `.msi` se compila con WiX Toolset 3.14.1 (descarga fijada por SHA-256 en `build\cache`). En un equipo con Smart App Control que bloquee el `.exe` exterior sin firmar, usa el `.msi` o `Instalar-ScanWiFi.cmd`.
 
 1. `instalar.ps1` copia la aplicación en `%LOCALAPPDATA%\ScanWiFiJoshBen\app`.
 2. Crea un inicio automático al iniciar sesión apuntando a `pythonw.exe -m scanwifi.desktop --no-browser --strict-port` (sin consola).
@@ -64,6 +79,9 @@ El script:
 4. Instala las dependencias para CPython 3.12 win_amd64.
 5. Copia `src/scanwifi`, elimina `.pyd` de zeroconf y comprueba todos los imports con `runtime\python.exe`.
 6. Deja la carpeta `instaladorwindows\app\` lista para distribuir junto con los scripts.
+7. Compila con Inno Setup el instalador único `instaladorwindows\exe\ScanWiFiJoshBen-Setup-<version>.exe` (y lo firma si se pasa `-CertificateThumbprint`).
+8. Compila con WiX Toolset el instalador MSI `instaladorwindows\msi\ScanWiFiJoshBen-Setup-<version>.msi` (compatible con Smart App Control).
+9. Parámetros útiles: `-SkipInstaller` (omite `.exe`), `-SkipMsi` (omite `.msi`), `-SkipFrontend`, `-SkipIcons`, `-CertificateThumbprint`.
 
 `instaladorwindows\app\` está ignorada por git para no versionar binarios; los scripts y el README sí se versionan.
 
@@ -79,6 +97,14 @@ Prueba de instalación en una carpeta temporal (sin abrir Edge):
 .\instaladorwindows\instalar.ps1 -NoLaunch -InstallRoot "$env:TEMP\scanwifi-test"
 Invoke-RestMethod http://127.0.0.1:8765/api/health
 .\instaladorwindows\desinstalar.ps1 -Force -RemoveData -InstallRoot "$env:TEMP\scanwifi-test"
+```
+
+Prueba MSI en este PC (instala, inicia servicio y desinstala conservando datos):
+
+```powershell
+msiexec /i .\instaladorwindows\msi\ScanWiFiJoshBen-Setup-0.7.0.msi /qn /norestart
+Invoke-RestMethod http://127.0.0.1:8765/api/health
+msiexec /x .\instaladorwindows\msi\ScanWiFiJoshBen-Setup-0.7.0.msi /qn /norestart
 ```
 
 ## Limitaciones honestas

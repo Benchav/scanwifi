@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product
+    Id="*"
+    Name="Scan WiFi JoshBen"
+    Language="1033"
+    Codepage="1252"
+    Version="$(var.MyAppVersion)"
+    Manufacturer="Scan WiFi JoshBen"
+    UpgradeCode="{C7F2A5B1-4D3E-4A6B-9C8D-2E1F0A3B5C7D}">
+
+    <Package
+      InstallerVersion="500"
+      Compressed="yes"
+      InstallScope="perUser"
+      InstallPrivileges="limited"
+      Platform="x64"
+      Description="Instalador PWA de Scan WiFi JoshBen"
+      Comments="Instala el runtime oficial firmado de Python y la PWA local. No ejecuta binarios propios sin firmar." />
+
+    <MajorUpgrade DowngradeErrorMessage="Ya existe una version mas reciente de Scan WiFi JoshBen instalada." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="ScanWiFiIcon" SourceFile="$(var.WinDir)\scanwifi.ico" />
+    <Property Id="ARPPRODUCTICON" Value="ScanWiFiIcon" />
+    <Property Id="ARPCOMMENTS" Value="Consola local de red, Wi-Fi, velocidad y calidad de video." />
+    <Property Id="ARPURLINFOABOUT" Value="http://127.0.0.1:8765/" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="CompanyFolder" Name="ScanWiFiJoshBen">
+          <Directory Id="INSTALLDIR" Name="app" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="AppProgramsFolder" Name="Scan WiFi JoshBen" />
+      </Directory>
+      <Directory Id="StartupFolder" />
+    </Directory>
+
+    <DirectoryRef Id="AppProgramsFolder">
+      <Component Id="StartMenuShortcut" Guid="{3E4F5A6B-7C8D-4E9F-A0B1-C2D3E4F5A6B7}">
+        <Shortcut
+          Id="InstallPwaShortcut"
+          Name="Instalar Scan WiFi JoshBen (PWA)"
+          Description="Abrir la instalacion PWA en Microsoft Edge"
+          Target="[WindowsFolder]\System32\WindowsPowerShell\v1.0\powershell.exe"
+          Arguments="-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[INSTALLDIR]pwa-open.ps1&quot;"
+          WorkingDirectory="INSTALLDIR"
+          Icon="ScanWiFiIcon" />
+        <RemoveFolder Id="RemoveAppProgramsFolder" Directory="AppProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\ScanWiFiJoshBen" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="StartupFolder">
+      <Component Id="StartupShortcut" Guid="{4F5A6B7C-8D9E-4F0A-B1C2-D3E4F5A6B7C8}">
+        <Shortcut
+          Id="StartupPwaShortcut"
+          Name="Scan WiFi JoshBen"
+          Description="Servicio local de Scan WiFi JoshBen"
+          Target="[INSTALLDIR]runtime\pythonw.exe"
+          Arguments="-m scanwifi.desktop --no-browser --strict-port"
+          WorkingDirectory="INSTALLDIR"
+          Icon="ScanWiFiIcon" />
+        <RegistryValue Root="HKCU" Key="Software\ScanWiFiJoshBen" Name="StartupShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <CustomAction
+      Id="SetInstallLocation"
+      Property="ARPINSTALLLOCATION"
+      Value="[INSTALLDIR]" />
+
+    <CustomAction
+      Id="StopBackendBeforeInstall"
+      Directory="LocalAppDataFolder"
+      ExeCommand="&quot;[WindowsFolder]\System32\WindowsPowerShell\v1.0\powershell.exe&quot; -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand $(var.StopCommand)"
+      Execute="deferred"
+      Impersonate="yes"
+      Return="ignore" />
+
+    <CustomAction
+      Id="StopBackendBeforeUninstall"
+      Directory="LocalAppDataFolder"
+      ExeCommand="&quot;[WindowsFolder]\System32\WindowsPowerShell\v1.0\powershell.exe&quot; -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand $(var.StopCommand)"
+      Execute="deferred"
+      Impersonate="yes"
+      Return="ignore" />
+
+    <CustomAction
+      Id="StartBackend"
+      Directory="INSTALLDIR"
+      ExeCommand="&quot;[INSTALLDIR]runtime\pythonw.exe&quot; -m scanwifi.desktop --no-browser --strict-port"
+      Execute="deferred"
+      Impersonate="yes"
+      Return="asyncNoWait" />
+
+    <CustomAction
+      Id="OpenPwaInstaller"
+      Directory="INSTALLDIR"
+      ExeCommand="&quot;[WindowsFolder]\System32\WindowsPowerShell\v1.0\powershell.exe&quot; -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File &quot;[INSTALLDIR]pwa-open.ps1&quot;"
+      Execute="deferred"
+      Impersonate="yes"
+      Return="asyncNoWait" />
+
+    <InstallExecuteSequence>
+      <Custom Action="SetInstallLocation" After="CostFinalize">NOT REMOVE</Custom>
+      <Custom Action="StopBackendBeforeInstall" Before="InstallFiles">NOT REMOVE</Custom>
+      <Custom Action="StartBackend" After="InstallFiles">NOT REMOVE</Custom>
+      <Custom Action="OpenPwaInstaller" After="StartBackend">NOT REMOVE AND UILevel&gt;2</Custom>
+      <Custom Action="StopBackendBeforeUninstall" Before="RemoveFiles">REMOVE~="ALL"</Custom>
+    </InstallExecuteSequence>
+
+    <Feature Id="MainFeature" Title="Scan WiFi JoshBen" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="StartupShortcut" />
+    </Feature>
+  </Product>
+</Wix>

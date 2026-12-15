@@ -98,8 +98,8 @@ Se abre `http://127.0.0.1:8765` en el navegador. Opciones:
 
 La rama `instal_windows` incluye dos formas de instalar la aplicación en Windows 10/11 x64 sin necesitar Python instalado:
 
-- **Instalador PWA (`instaladorwindows`)**: recomendado y compatible con Smart App Control. Usa el runtime oficial firmado de Python 3.12 y Microsoft Edge para instalar Scan WiFi JoshBen como PWA en ventana nativa, con inicio automático del servicio local, permisos explícitos, iconos, accesos directos y desinstalador.
-- **Instalador `.exe` y ZIP portable (`dist/`)**: para equipos sin Smart App Control; requiere firma de código con un certificado reconocido para equipos con esa política activa.
+- **Instalador PWA (`instaladorwindows`)**: recomendado y compatible con Smart App Control. Usa el runtime oficial firmado de Python 3.12 y Microsoft Edge para instalar Scan WiFi JoshBen como PWA en ventana nativa, con inicio automático del servicio local, permisos explícitos, iconos, accesos directos y desinstalador. Incluye instaladores únicos autocontenidos: `instaladorwindows\msi\ScanWiFiJoshBen-Setup-0.7.0.msi` (compatible con Smart App Control activo) y `instaladorwindows\exe\ScanWiFiJoshBen-Setup-0.7.0.exe` (para equipos sin esa política o firmado).
+- **Instalador `.exe` clásico y ZIP portable (`dist/`)**: para equipos sin Smart App Control; requiere firma de código con un certificado reconocido para equipos con esa política activa.
 
 ```powershell
 git switch instal_windows

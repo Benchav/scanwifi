@@ -6,15 +6,25 @@ usando una PWA (aplicacion web progresiva) en Microsoft Edge y un servicio
 local firmado con el runtime oficial de Python. No usa ejecutables propios
 sin firma, por lo que es compatible con Smart App Control.
 
-INSTALADOR .EXE CLASICO
------------------------
-En la subcarpeta exe\ se incluye tambien el instalador clasico de Windows:
-exe\ScanWiFiJoshBen-Setup-0.7.0.exe
-Es un instalador Inno Setup autocontenido (no necesita esta carpeta) para
-equipos Windows 10/11 x64 sin Smart App Control activo o que confien en el
-certificado de firma. En equipos con Smart App Control activo, Windows puede
-bloquearlo por no estar firmado; en ese caso usa Instalar-ScanWiFi.cmd (ruta
-PWA) o consigue un instalador firmado con un certificado reconocido.
+INSTALADORES DE UN SOLO ARCHIVO
+-------------------------------
+1. En Windows con Smart App Control activo (como este PC):
+   msi\ScanWiFiJoshBen-Setup-0.7.0.msi
+   Es un instalador MSI por usuario que usa Windows Installer (componente
+   firmado de Windows), instala el runtime oficial firmado de Python 3.12 y
+   la PWA, inicia el servicio local, crea inicio automatico y accesos
+   directos, y no lanza ningun ejecutable propio sin firmar.
+   Se instala con doble clic o con: msiexec /i msi\ScanWiFiJoshBen-Setup-0.7.0.msi
+   Despues abre el acceso directo del menu Inicio "Instalar Scan WiFi JoshBen
+   (PWA)" y pulsa "Instalar aplicacion" en Edge.
+
+2. En equipos sin Smart App Control (o con certificado reconocido):
+   exe\ScanWiFiJoshBen-Setup-0.7.0.exe
+   Instalador Inno Setup autocontenido de esta misma PWA. El .exe exterior
+   no esta firmado; Smart App Control puede bloquearlo antes de abrirlo.
+   Si se firma con un certificado de codigo reconocido (por ejemplo con
+   scripts\build_instaladorwindows.ps1 -CertificateThumbprint) funciona
+   tambien en equipos con Smart App Control.
 
 REQUISITOS
 ----------

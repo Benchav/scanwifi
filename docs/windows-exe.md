@@ -17,7 +17,8 @@ dist/
   SHA256SUMS-0.7.0.txt
 ```
 
-- **Instalador `.exe`**: instala por usuario en `%LOCALAPPDATA%\Programs\ScanWiFiJoshBen`, crea accesos directos en Inicio y escritorio (opcional) e incluye desinstalador. No requiere administrador. Una copia del instalador para compartir está en `instaladorwindows\exe\ScanWiFiJoshBen-Setup-0.7.0.exe`.
+- **Instalador `.exe` clásico (PyInstaller)**: se genera en `dist\ScanWiFiJoshBen-Setup-0.7.0.exe`; instala por usuario en `%LOCALAPPDATA%\Programs\ScanWiFiJoshBen`, crea accesos directos en Inicio y escritorio (opcional) e incluye desinstalador. No requiere administrador, pero en equipos con Smart App Control activo el binario interno sin firmar puede ser bloqueado con código 4551.
+- **Instalador `.exe` PWA (recomendado para compartir)**: `instaladorwindows\exe\ScanWiFiJoshBen-Setup-0.7.0.exe`, generado por `scripts\build_instaladorwindows.ps1`; instala el runtime Python firmado y la PWA sin lanzar ejecutables propios sin firmar. Ver [Instalador Windows PWA](instalador-windows-pwa.md).
 - **Portable ZIP**: se descomprime y se ejecuta `ScanWiFiJoshBen.exe` directamente.
 - **SHA256SUMS**: hashes de los artefactos para verificar la descarga.
 

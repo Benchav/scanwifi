@@ -1,7 +1,11 @@
 param(
     [string]$PythonExe = "",
     [switch]$SkipFrontend,
-    [switch]$SkipIcons
+    [switch]$SkipIcons,
+    [switch]$SkipInstaller,
+    [switch]$SkipMsi,
+    [string]$CertificateThumbprint = "",
+    [string]$TimestampUrl = "http://timestamp.digicert.com"
 )
 
 $ErrorActionPreference = "Stop"
@@ -105,6 +109,9 @@ $deps = @(
     --target $sitePackages `
     --platform win_amd64 --python-version 3.12 --implementation cp --abi cp312 --only-binary=:all: @deps
 if ($LASTEXITCODE -ne 0) { throw "No se pudieron instalar las dependencias del runtime PWA." }
+# No distribuir lanzadores de consola sin firmar creados por pip en site-packages\bin.
+$pipBinDir = Join-Path $sitePackages "bin"
+if (Test-Path $pipBinDir) { Remove-Item -Recurse -Force $pipBinDir }
 
 # Smart App Control puede bloquear las extensiones .pyd sin firmar de zeroconf.
 # El paquete incluye respaldo Python puro; eliminamos los .pyd para usar ese respaldo.
@@ -131,6 +138,11 @@ New-Item -ItemType Directory -Path $assetsDir -Force | Out-Null
 $iconSource = Join-Path $root "packaging\windows\scanwifi.ico"
 if (-not (Test-Path $iconSource)) { throw "No existe packaging\windows\scanwifi.ico." }
 Copy-Item -Path $iconSource -Destination (Join-Path $assetsDir "scanwifi.ico") -Force
+foreach ($helper in @("pwa-open.ps1", "pwa-stop.ps1")) {
+    $helperSource = Join-Path $root "packaging\windows\$helper"
+    if (-not (Test-Path $helperSource)) { throw "No existe packaging\windows\$helper." }
+    Copy-Item -Path $helperSource -Destination (Join-Path $appDir $helper) -Force
+}
 
 @(
     $version,
@@ -150,7 +162,140 @@ foreach ($required in @("Instalar-ScanWiFi.cmd", "Desinstalar-ScanWiFi.cmd", "in
     }
 }
 
+$exePath = Join-Path $targetDir "exe\ScanWiFiJoshBen-Setup-$version.exe"
+if ($SkipInstaller) {
+    Write-Host "==> Instalador .exe omitido por parametro -SkipInstaller" -ForegroundColor Yellow
+} else {
+    Write-Host "==> Compilando instalador unico .exe con Inno Setup" -ForegroundColor Cyan
+    $isccCandidates = @()
+    $isccCommand = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
+    if ($isccCommand) { $isccCandidates += $isccCommand.Source }
+    $isccCandidates += @(
+        (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
+        (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
+        (Join-Path $env:ProgramFiles "Inno Setup 6\ISCC.exe")
+    )
+    $iscc = $isccCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+    if (-not $iscc) { throw "Inno Setup 6 (ISCC.exe) no esta instalado. Instala Inno Setup y vuelve a ejecutar el script." }
+    New-Item -ItemType Directory -Path (Split-Path -Parent $exePath) -Force | Out-Null
+    Remove-Item -Path $exePath -Force -ErrorAction SilentlyContinue
+    & $iscc "/DMyAppVersion=$version" "/DMyAppVersionNumeric=$version.0" "packaging\windows\ScanWiFiJoshBen-PWA.iss"
+    if ($LASTEXITCODE -ne 0) { throw "Fallo Inno Setup al compilar el instalador PWA." }
+    if (-not (Test-Path $exePath)) { throw "No se encontro el instalador generado en $exePath." }
+    if ($CertificateThumbprint) {
+        $certificate = Get-Item "Cert:\CurrentUser\My\$CertificateThumbprint" -ErrorAction SilentlyContinue
+        if (-not $certificate) { throw "No se encontro el certificado $CertificateThumbprint en Cert:\CurrentUser\My." }
+        $signParams = @{
+            FilePath = $exePath
+            Certificate = $certificate
+            HashAlgorithm = "SHA256"
+        }
+        if ($TimestampUrl) { $signParams.TimestampServer = $TimestampUrl }
+        $signature = Set-AuthenticodeSignature @signParams
+        if ($signature.Status -ne "Valid") {
+            throw "Fallo la firma del instalador: $($signature.Status) - $($signature.StatusMessage)"
+        }
+        Write-Host "    Instalador firmado: $($certificate.Subject)"
+    } else {
+        Write-Host "    Firma omitida: el instalador exterior no esta firmado. Smart App Control puede bloquearlo en algunos equipos." -ForegroundColor Yellow
+    }
+    $exeHash = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Host "    Instalador .exe: $exePath"
+    Write-Host "    SHA-256: $exeHash"
+}
+
+$msiPath = Join-Path $targetDir "msi\ScanWiFiJoshBen-Setup-$version.msi"
+if ($SkipMsi) {
+    Write-Host "==> Instalador .msi omitido por parametro -SkipMsi" -ForegroundColor Yellow
+} else {
+    Write-Host "==> Compilando instalador unico .msi compatible con Smart App Control" -ForegroundColor Cyan
+    $wixUrl = "https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip"
+    $wixSha256 = "6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31"
+    $wixToolsDir = Join-Path $cacheDir "wix314"
+    $wixZip = Join-Path $cacheDir "wix314-binaries.zip"
+    $needWix = -not (Test-Path (Join-Path $wixToolsDir "candle.exe"))
+    if (-not $needWix) {
+        $needWix = -not (Test-Path (Join-Path $wixToolsDir "light.exe")) -or -not (Test-Path (Join-Path $wixToolsDir "heat.exe"))
+    }
+    if ($needWix) {
+        New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
+        $downloadWix = $true
+        if (Test-Path $wixZip) {
+            if ((Get-FileHash $wixZip -Algorithm SHA256).Hash.ToLowerInvariant() -eq $wixSha256) {
+                $downloadWix = $false
+            }
+        }
+        if ($downloadWix) {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            Invoke-WebRequest -Uri $wixUrl -OutFile $wixZip -UseBasicParsing
+        }
+        if ((Get-FileHash $wixZip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $wixSha256) {
+            throw "Hash SHA-256 inesperado para WiX Toolset."
+        }
+        if (Test-Path $wixToolsDir) { Remove-Item -Recurse -Force $wixToolsDir }
+        New-Item -ItemType Directory -Path $wixToolsDir -Force | Out-Null
+        Expand-Archive -Path $wixZip -DestinationPath $wixToolsDir -Force
+    }
+
+    $wixBuildDir = Join-Path $root "build\wix"
+    if (Test-Path $wixBuildDir) { Remove-Item -Recurse -Force $wixBuildDir }
+    New-Item -ItemType Directory -Path $wixBuildDir -Force | Out-Null
+
+    Write-Host "    Generando lista de archivos con heat.exe"
+    & (Join-Path $wixToolsDir "heat.exe") dir $appDir -nologo -sw -cg AppFiles -dr INSTALLDIR -var var.AppSource -gg -g1 -sfrag -srd -out (Join-Path $wixBuildDir "app-files.wxs")
+    if ($LASTEXITCODE -ne 0) { throw "Fallo heat.exe al generar la lista de archivos del MSI." }
+
+    $stopScript = @'
+$ErrorActionPreference = "SilentlyContinue"
+$roots = @((Join-Path $env:LOCALAPPDATA "ScanWiFiJoshBen"), (Join-Path $env:LOCALAPPDATA "Programs\ScanWiFiJoshBen"))
+$procs = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath }
+foreach ($proc in $procs) {
+    foreach ($root in $roots) {
+        if ($proc.ExecutablePath.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
+            Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+            break
+        }
+    }
+}
+Start-Sleep -Milliseconds 700
+'@
+    $stopCommand = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($stopScript))
+
+    Write-Host "    Compilando MSI con candle.exe y light.exe"
+    $appFilesWxs = Join-Path $wixBuildDir "app-files.wxs"
+    $appFilesObj = Join-Path $wixBuildDir "app-files.wixobj"
+    $mainWxs = Join-Path $root "packaging\windows\ScanWiFiJoshBen-PWA.wxs"
+    $mainObj = Join-Path $wixBuildDir "ScanWiFiJoshBen-PWA.wixobj"
+    & (Join-Path $wixToolsDir "candle.exe") -nologo -arch x64 "-dAppSource=$appDir" -out $appFilesObj $appFilesWxs
+    if ($LASTEXITCODE -ne 0) { throw "Fallo candle.exe al compilar la lista de archivos del MSI." }
+    & (Join-Path $wixToolsDir "candle.exe") -nologo -arch x64 `
+        "-dWinDir=$root\packaging\windows" "-dMyAppVersion=$version" "-dStopCommand=$stopCommand" `
+        -out $mainObj $mainWxs
+    if ($LASTEXITCODE -ne 0) { throw "Fallo candle.exe al compilar el MSI." }
+
+    New-Item -ItemType Directory -Path (Split-Path -Parent $msiPath) -Force | Out-Null
+    Remove-Item -Path $msiPath -Force -ErrorAction SilentlyContinue
+    & (Join-Path $wixToolsDir "light.exe") -nologo -sval -b "$wixBuildDir" -b "$appDir" `
+        -out $msiPath $mainObj $appFilesObj
+    if ($LASTEXITCODE -ne 0) { throw "Fallo light.exe al enlazar el MSI." }
+    if (-not (Test-Path $msiPath)) { throw "No se encontro el instalador MSI en $msiPath." }
+    if ($CertificateThumbprint) {
+        $msiCert = Get-Item "Cert:\CurrentUser\My\$CertificateThumbprint" -ErrorAction SilentlyContinue
+        if ($msiCert) {
+            $msiSignParams = @{ FilePath = $msiPath; Certificate = $msiCert; HashAlgorithm = "SHA256" }
+            if ($TimestampUrl) { $msiSignParams.TimestampServer = $TimestampUrl }
+            $msiSig = Set-AuthenticodeSignature @msiSignParams
+            if ($msiSig.Status -eq "Valid") { Write-Host "    MSI firmado: $($msiCert.Subject)" }
+        }
+    }
+    $msiHash = (Get-FileHash -Path $msiPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Host "    Instalador .msi: $msiPath"
+    Write-Host "    SHA-256: $msiHash"
+}
+
 $sizeMb = [math]::Round((Get-ChildItem $targetDir -Recurse -File | Measure-Object Length -Sum).Sum / 1MB, 1)
 Write-Host ""
 Write-Host "Instalador PWA listo en: $targetDir ($sizeMb MB)" -ForegroundColor Green
 Write-Host "Ejecuta: $targetDir\Instalar-ScanWiFi.cmd"
+if (Test-Path $exePath) { Write-Host "Comparte el .exe (equipos sin Smart App Control): $exePath" }
+if (Test-Path $msiPath) { Write-Host "Instala en este PC (Smart App Control): $msiPath" }

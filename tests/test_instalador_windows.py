@@ -55,10 +55,71 @@ def test_builder_script_pins_official_python_runtime() -> None:
     assert "scanwifi.web.app" in script
     assert "_resource_icon_path" in script
     assert "icon-ok" in script
+    assert "ScanWiFiJoshBen-PWA.iss" in script
+    assert "SkipInstaller" in script
+    assert "CertificateThumbprint" in script
+    assert "Set-AuthenticodeSignature" in script
 
 
-def test_windows_exe_installer_subfolder_is_documented() -> None:
+def test_single_exe_installer_uses_signed_pwa_runtime_only() -> None:
+    iss = (ROOT / "packaging" / "windows" / "ScanWiFiJoshBen-PWA.iss").read_text(encoding="utf-8")
+    assert "PrivilegesRequired=lowest" in iss
+    assert "DefaultDirName={localappdata}\\ScanWiFiJoshBen\\app" in iss
+    assert "{userstartup}\\Scan WiFi JoshBen.lnk" in iss
+    assert 'Filename: "{app}\\runtime\\pythonw.exe"' in iss
+    assert "-m scanwifi.desktop --no-browser --strict-port" in iss
+    assert "pwa-open.ps1" in iss
+    assert "pwa-stop.ps1" in iss
+    assert "ExtractTemporaryFile('pwa-stop.ps1')" in iss
+    assert 'Filename: "{app}\\ScanWiFiJoshBen.exe"' not in iss
+    assert "OutputDir={#MyOutputDir}" in iss
+
+
+def test_inno_helper_scripts_are_ascii_and_guard_smart_app_control() -> None:
+    for name in ("pwa-open.ps1", "pwa-stop.ps1"):
+        payload = (ROOT / "packaging" / "windows" / name).read_bytes()
+        assert payload
+        assert all(byte < 128 for byte in payload)
+
+    stop_script = (ROOT / "packaging" / "windows" / "pwa-stop.ps1").read_text(encoding="ascii")
+    assert "ScanWiFiJoshBen" in stop_script
+    assert "Programs\\ScanWiFiJoshBen" in stop_script
+    assert "Stop-Process" in stop_script
+
+    open_script = (ROOT / "packaging" / "windows" / "pwa-open.ps1").read_text(encoding="ascii")
+    assert "http://127.0.0.1:8765/api/health" in open_script
+    assert "http://127.0.0.1:8765/?instalar=1" in open_script
+    assert "msedge.exe" in open_script
+
+
+def test_msi_installer_builds_with_wix_and_avoids_unsigned_binary() -> None:
+    script = BUILD_SCRIPT.read_text(encoding="utf-8")
+    assert "wix314-binaries.zip" in script
+    assert "6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31" in script
+    assert "heat.exe" in script
+    assert "candle.exe" in script
+    assert "light.exe" in script
+    assert "ScanWiFiJoshBen-PWA.wxs" in script
+    assert "ScanWiFiJoshBen-Setup-$version.msi" in script
+    assert "SkipMsi" in script
+
+    wxs = (ROOT / "packaging" / "windows" / "ScanWiFiJoshBen-PWA.wxs").read_text(encoding="utf-8")
+    assert 'InstallScope="perUser"' in wxs
+    assert 'Platform="x64"' in wxs
+    assert 'Target="[INSTALLDIR]runtime\\pythonw.exe"' in wxs
+    assert "-m scanwifi.desktop --no-browser --strict-port" in wxs
+    assert "pwa-open.ps1" in wxs
+    assert "StopBackendBeforeInstall" in wxs
+    assert "StopBackendBeforeUninstall" in wxs
+    assert 'Id="StartupFolder"' in wxs
+    assert 'DirectoryRef Id="StartupFolder"' in wxs
+    assert "ScanWiFiJoshBen.exe" not in wxs
+
+
+def test_windows_installers_subfolders_are_documented() -> None:
     leeme = (INSTALLER / "LEEME.txt").read_text(encoding="utf-8")
     docs = (ROOT / "docs" / "instalador-windows-pwa.md").read_text(encoding="utf-8")
     assert "exe\\ScanWiFiJoshBen-Setup" in leeme
+    assert "msi\\ScanWiFiJoshBen-Setup" in leeme
     assert "instaladorwindows\\exe" in docs
+    assert "instaladorwindows\\msi" in docs

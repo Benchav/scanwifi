@@ -61,9 +61,11 @@ Name: "desktopicon"; Description: "Crear acceso directo en el escritorio (Abrir 
 Source: "{#MyAppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "pwa-stop.ps1"; Flags: dontcopy
 
+[InstallDelete]
+Type: files; Name: "{userstartup}\Scan WiFi JoshBen.lnk"
+
 [Icons]
-Name: "{userstartup}\Scan WiFi JoshBen.lnk"; Filename: "{app}\runtime\pythonw.exe"; Parameters: "-m scanwifi.desktop --no-browser --strict-port"; WorkingDir: "{app}\runtime"; IconFilename: "{app}\assets\scanwifi.ico"; Comment: "Servicio local de Scan WiFi JoshBen"
-Name: "{group}\Abrir Scan WiFi JoshBen"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\pwa-open.ps1"" -Mode app"; WorkingDir: "{app}"; IconFilename: "{app}\assets\scanwifi.ico"; Comment: "Abrir Scan WiFi JoshBen en una ventana de aplicacion"
+Name: "{group}\Abrir Scan WiFi JoshBen"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\pwa-open.ps1"" -Mode app"; WorkingDir: "{app}"; IconFilename: "{app}\assets\scanwifi.ico"; Comment: "Abrir Scan WiFi JoshBen en una ventana de aplicacion (inicia el backend si esta detenido)"
 Name: "{group}\Instalar Scan WiFi JoshBen (abrir en Edge)"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\pwa-open.ps1"" -Mode install"; WorkingDir: "{app}"; IconFilename: "{app}\assets\scanwifi.ico"; Comment: "Abrir la pagina de instalacion PWA en Microsoft Edge"
 Name: "{group}\Desinstalar Scan WiFi JoshBen"; Filename: "{uninstallexe}"
 Name: "{userdesktop}\Abrir Scan WiFi JoshBen"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\pwa-open.ps1"" -Mode app"; WorkingDir: "{app}"; IconFilename: "{app}\assets\scanwifi.ico"; Tasks: desktopicon
@@ -77,6 +79,9 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -N
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\ScanWiFiJoshBen"; Flags: deletekey
+Root: HKCU; Subkey: "Software\Classes\scanwifi"; ValueType: string; ValueName: ""; ValueData: "URL:Scan WiFi JoshBen Protocol"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\scanwifi"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\scanwifi\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{sys}\WindowsPowerShell\v1.0\powershell.exe"" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\pwa-open.ps1"" -Mode service -Protocol ""%1"""
 
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;

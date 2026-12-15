@@ -247,6 +247,8 @@ if ($SkipMsi) {
 
     $stopScript = @'
 $ErrorActionPreference = "SilentlyContinue"
+$startupShortcut = Join-Path ([Environment]::GetFolderPath("Startup")) "Scan WiFi JoshBen.lnk"
+if (Test-Path $startupShortcut) { Remove-Item -Path $startupShortcut -Force -ErrorAction SilentlyContinue }
 $roots = @((Join-Path $env:LOCALAPPDATA "ScanWiFiJoshBen"), (Join-Path $env:LOCALAPPDATA "Programs\ScanWiFiJoshBen"))
 $procs = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath }
 foreach ($proc in $procs) {

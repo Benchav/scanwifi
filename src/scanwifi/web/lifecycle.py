@@ -26,17 +26,20 @@ class AppLifecycle:
         stale_seconds: float = 600.0,
         exit_delay_seconds: float = 0.35,
         watchdog_interval_seconds: float = 5.0,
+        startup_idle_seconds: float = 90.0,
     ) -> None:
         self._exit_callback = exit_callback
         self._leave_grace_seconds = leave_grace_seconds
         self._stale_seconds = stale_seconds
         self._exit_delay_seconds = exit_delay_seconds
         self._watchdog_interval_seconds = watchdog_interval_seconds
+        self._startup_idle_seconds = startup_idle_seconds
 
         self._lock = threading.Lock()
         self._clients: dict[str, float] = {}
         self._had_clients = False
         self._timer: threading.Timer | None = None
+        self._startup_timer: threading.Timer | None = None
         self._exit_requested = False
         self._stop_watchdog = threading.Event()
         self._watchdog: threading.Thread | None = None
@@ -48,6 +51,15 @@ class AppLifecycle:
                 daemon=True,
             )
             self._watchdog.start()
+            if self._startup_idle_seconds > 0:
+                startup_timer = threading.Timer(
+                    self._startup_idle_seconds,
+                    self._startup_idle_exit,
+                )
+                startup_timer.daemon = True
+                startup_timer.name = "scanwifi-startup-idle"
+                self._startup_timer = startup_timer
+                startup_timer.start()
 
     @property
     def available(self) -> bool:
@@ -58,6 +70,20 @@ class AppLifecycle:
         if timer is not None:
             timer.cancel()
             self._timer = None
+
+    def _cancel_startup_timer_locked(self) -> None:
+        timer = self._startup_timer
+        if timer is not None:
+            timer.cancel()
+            self._startup_timer = None
+
+    def _startup_idle_exit(self) -> None:
+        """Stop backend if no frontend ever connected after an on-demand start."""
+        with self._lock:
+            self._startup_timer = None
+            if self._exit_requested or self._had_clients:
+                return
+            self._schedule_exit_locked(self._exit_delay_seconds)
 
     def _prune_locked(self, now: float) -> bool:
         expired = [
@@ -86,6 +112,7 @@ class AppLifecycle:
                 return
             self._exit_requested = True
             self._clients.clear()
+            self._cancel_startup_timer_locked()
             callback = self._exit_callback
         self._stop_watchdog.set()
         if callback is not None:
@@ -118,6 +145,7 @@ class AppLifecycle:
             if self._exit_requested:
                 return False
             self._cancel_timer_locked()
+            self._cancel_startup_timer_locked()
             self._prune_locked(now)
             self._clients[client_id] = now
             self._had_clients = True
@@ -148,6 +176,7 @@ class AppLifecycle:
         with self._lock:
             if self._exit_requested:
                 return True
+            self._cancel_startup_timer_locked()
             self._schedule_exit_locked(self._exit_delay_seconds)
             return True
 
@@ -156,6 +185,7 @@ class AppLifecycle:
         self._stop_watchdog.set()
         with self._lock:
             self._cancel_timer_locked()
+            self._cancel_startup_timer_locked()
             self._exit_requested = True
             self._clients.clear()
         watchdog = self._watchdog

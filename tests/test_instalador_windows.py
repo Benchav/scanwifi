@@ -34,12 +34,18 @@ def test_installer_uses_local_data_and_strict_port() -> None:
     assert "Python Software Foundation" in installer
     assert "robocopy" in installer
     assert "https://" not in installer.lower()
+    assert "Software\\Classes\\scanwifi" in installer
+    assert "-Mode service" in installer
+    assert "-Protocol" in installer
+    assert "Inicio automatico:       desactivado" in installer
+    assert "startupShortcut.Save" not in installer
 
 
 def test_uninstaller_removes_integration_and_preserves_data_by_default() -> None:
     uninstaller = (INSTALLER / "desinstalar.ps1").read_text(encoding="ascii")
     assert "Startup" in uninstaller
     assert "Uninstall\\ScanWiFiJoshBen" in uninstaller
+    assert "Software\\Classes\\scanwifi" in uninstaller
     assert "Historial y datos locales conservados" in uninstaller
     assert "RemoveData" in uninstaller
 
@@ -65,18 +71,23 @@ def test_single_exe_installer_uses_signed_pwa_runtime_only() -> None:
     iss = (ROOT / "packaging" / "windows" / "ScanWiFiJoshBen-PWA.iss").read_text(encoding="utf-8")
     assert "PrivilegesRequired=lowest" in iss
     assert "DefaultDirName={localappdata}\\ScanWiFiJoshBen\\app" in iss
-    assert "{userstartup}\\Scan WiFi JoshBen.lnk" in iss
+    assert "Type: files; Name: \"{userstartup}\\Scan WiFi JoshBen.lnk\"" in iss
+    assert 'Name: "{userstartup}\\Scan WiFi JoshBen.lnk"; Filename:' not in iss
     assert 'Filename: "{app}\\runtime\\pythonw.exe"' in iss
     assert "-m scanwifi.desktop --no-browser --strict-port" in iss
     assert "pwa-open.ps1" in iss
     assert "-Mode app" in iss
     assert "-Mode install" in iss
+    assert "-Mode service" in iss
     assert "Abrir Scan WiFi JoshBen" in iss
     assert "Instalar Scan WiFi JoshBen (abrir en Edge)" in iss
     assert "pwa-stop.ps1" in iss
     assert "ExtractTemporaryFile('pwa-stop.ps1')" in iss
     assert 'Filename: "{app}\\ScanWiFiJoshBen.exe"' not in iss
     assert "OutputDir={#MyOutputDir}" in iss
+    assert "Software\\Classes\\scanwifi" in iss
+    assert "URL Protocol" in iss
+    assert "-Mode service -Protocol" in iss
 
 
 def test_inno_helper_scripts_are_ascii_and_guard_smart_app_control() -> None:
@@ -89,13 +100,16 @@ def test_inno_helper_scripts_are_ascii_and_guard_smart_app_control() -> None:
     assert "ScanWiFiJoshBen" in stop_script
     assert "Programs\\ScanWiFiJoshBen" in stop_script
     assert "Stop-Process" in stop_script
+    assert "Startup" in stop_script
 
     open_script = (ROOT / "packaging" / "windows" / "pwa-open.ps1").read_text(encoding="ascii")
     assert "http://127.0.0.1:8765/api/health" in open_script
     assert "http://127.0.0.1:8765/?instalar=1" in open_script
     assert "msedge.exe" in open_script
-    assert "ValidateSet(\"install\", \"app\")" in open_script
+    assert "ValidateSet(\"install\", \"app\", \"service\")" in open_script
     assert "--app=$baseUrl" in open_script
+    assert "if ($Mode -eq \"service\") { exit 0 }" in open_script
+    assert "Start-Process -FilePath $pythonw" in open_script
 
 
 def test_msi_installer_builds_with_wix_and_avoids_unsigned_binary() -> None:
@@ -112,17 +126,26 @@ def test_msi_installer_builds_with_wix_and_avoids_unsigned_binary() -> None:
     wxs = (ROOT / "packaging" / "windows" / "ScanWiFiJoshBen-PWA.wxs").read_text(encoding="utf-8")
     assert 'InstallScope="perUser"' in wxs
     assert 'Platform="x64"' in wxs
-    assert 'Target="[INSTALLDIR]runtime\\pythonw.exe"' in wxs
-    assert "-m scanwifi.desktop --no-browser --strict-port" in wxs
+    assert 'AllowSameVersionUpgrades="yes"' in wxs
+    backend_command = (
+        'ExeCommand="&quot;[INSTALLDIR]runtime\\pythonw.exe&quot; '
+        '-m scanwifi.desktop --no-browser --strict-port"'
+    )
+    assert backend_command in wxs
     assert "pwa-open.ps1" in wxs
     assert "Abrir Scan WiFi JoshBen" in wxs
     assert "Instalar Scan WiFi JoshBen (abrir en Edge)" in wxs
     assert "-Mode app" in wxs
     assert "-Mode install" in wxs
+    assert "-Mode service" in wxs
+    assert "-Protocol &quot;%1&quot;" in wxs
+    assert "Software\\Classes\\scanwifi" in wxs
+    assert "URL Protocol" in wxs
     assert "StopBackendBeforeInstall" in wxs
     assert "StopBackendBeforeUninstall" in wxs
-    assert 'Id="StartupFolder"' in wxs
-    assert 'DirectoryRef Id="StartupFolder"' in wxs
+    assert 'Id="StartupFolder"' not in wxs
+    assert 'Id="StartupShortcut"' not in wxs
+    assert "StartupPwaShortcut" not in wxs
     assert "ScanWiFiJoshBen.exe" not in wxs
 
 

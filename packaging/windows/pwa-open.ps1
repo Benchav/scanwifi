@@ -1,7 +1,8 @@
 # Wait for the signed local backend (starting it if needed) and open Scan WiFi JoshBen in Edge.
 param(
-    [ValidateSet("install", "app")]
-    [string]$Mode = "install"
+    [ValidateSet("install", "app", "service")]
+    [string]$Mode = "install",
+    [string]$Protocol = ""
 )
 
 $ErrorActionPreference = "SilentlyContinue"
@@ -45,6 +46,9 @@ if (-not $ready) {
     }
 }
 if (-not $ready) { exit 1 }
+
+# Protocol handler mode: start backend only, never open a browser window.
+if ($Mode -eq "service") { exit 0 }
 
 $candidates = @()
 if (${env:ProgramFiles(x86)}) {

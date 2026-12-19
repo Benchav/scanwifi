@@ -6,6 +6,7 @@ Combina un motor Python asíncrono (ARP, ICMP, TCP, mDNS, SSDP/UPnP, WSD, NetBIO
 
 ## Capacidades principales
 
+
 ### Escaneo de dispositivos
 
 - Descubrimiento híbrido L2/L3 con ARP nativo, ICMP y TCP sobre toda la subred.

@@ -200,12 +200,15 @@ def _speed_manager(request: Request) -> SpeedTestJobManager:
 
 def _router_status_view(manager: RouterManager, gateway: str | None) -> RouterStatusView:
     info = manager.info
+    session = info.session if info is not None else None
     return RouterStatusView(
         detected=info is not None,
         provider=info.provider if info else None,
         manufacturer=info.manufacturer if info else None,
         model=info.model if info else None,
         firmware=info.firmware if info else None,
+        admin_url=info.admin_url if info else None,
+        admin_title=info.admin_title if info else None,
         gateway_ip=gateway,
         supports_client_list=bool(info and info.supports_client_list),
         supports_block=bool(info and info.supports_block),
@@ -214,6 +217,12 @@ def _router_status_view(manager: RouterManager, gateway: str | None) -> RouterSt
         supports_pause=bool(info and info.supports_pause),
         supports_wifi_password=bool(info and info.supports_wifi_password),
         connected=manager.connected,
+        authenticated=bool(session is not None and session.authenticated),
+        session_active=bool(session is not None and session.active),
+        login_method=session.method if session is not None else None,
+        session_started_at=session.started_at if session is not None else None,
+        session_last_used_at=session.last_used_at if session is not None else None,
+        session_expires_at=session.expires_at if session is not None else None,
         error=manager.error,
         clients=[
             RouterClientView(
@@ -785,6 +794,13 @@ def create_app(
         context = await request.app.state.context_cache.get()
         manager: RouterManager = request.app.state.router_manager
         await manager.refresh(context.gateway_ip)
+        return _router_status_view(manager, context.gateway_ip)
+
+    @app.post("/api/router/logout", response_model=RouterStatusView)
+    async def router_logout(request: Request) -> RouterStatusView:
+        context = await request.app.state.context_cache.get()
+        manager: RouterManager = request.app.state.router_manager
+        await manager.logout()
         return _router_status_view(manager, context.gateway_ip)
 
     @app.post("/api/router/import", response_model=RouterStatusView)

@@ -50,9 +50,13 @@ def test_service_worker_route_headers_and_safety(tmp_path: Path) -> None:
     assert response.headers["service-worker-allowed"] == "/"
     body = response.text
     assert 'const CACHE_PREFIX = "scanwifi-shell-"' in body
-    assert f"${{CACHE_PREFIX}}{__version__}" in body
+    assert f'const CACHE_REVISION = "{__version__}-' in body
+    assert "const CACHE_NAME = `${CACHE_PREFIX}${CACHE_REVISION}`;" in body
     assert 'url.pathname.startsWith("/api/")' in body
     assert "CORE_ASSETS" in body
+    assert 'cache: "reload"' in body
+    assert ".catch(" in body
+    assert "Response.error()" in body
 
 
 def test_index_exposes_pwa_tags_and_assets(tmp_path: Path) -> None:
@@ -102,3 +106,10 @@ def test_manifest_public_and_static_are_aligned() -> None:
     assert (PUBLIC / "sw.js").read_text(encoding="utf-8") == (
         STATIC / "sw.js"
     ).read_text(encoding="utf-8")
+
+
+def test_service_worker_registration_bypasses_http_cache() -> None:
+    main_tsx = (ROOT / "frontend" / "src" / "main.tsx").read_text(encoding="utf-8")
+    assert 'updateViaCache: "none"' in main_tsx
+    assert "registration.update()" in main_tsx
+    assert "controllerchange" in main_tsx

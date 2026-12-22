@@ -533,7 +533,7 @@ export function DeviceDrawer({
           </div>
           {routerStatus && !routerStatus.supports_block && (
             <p className="muted-text name-hint">
-              {routerStatus.detected && routerStatus.connected
+              {routerStatus.detected && (routerStatus.connected || routerStatus.session_active)
                 ? "Este firmware no expuso un método de bloqueo/desbloqueo real validado. Usa el panel del router o cambia la contraseña Wi-Fi."
                 : "Conecta el router en Ajustes → Router y DHCP para habilitar el bloqueo y desbloqueo real en la red."}
             </p>

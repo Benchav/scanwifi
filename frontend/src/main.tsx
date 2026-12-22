@@ -16,9 +16,19 @@ createRoot(container).render(
 );
 
 if (import.meta.env.PROD && "serviceWorker" in navigator && window.isSecureContext) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloading = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || reloading) return;
+    reloading = true;
+    window.location.reload();
+  });
   window.addEventListener("load", () => {
-    void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch((error: unknown) => {
-      console.warn("No se pudo registrar el service worker de la PWA.", error);
-    });
+    void navigator.serviceWorker
+      .register("/sw.js", { scope: "/", updateViaCache: "none" })
+      .then((registration) => registration.update())
+      .catch((error: unknown) => {
+        console.warn("No se pudo registrar el service worker de la PWA.", error);
+      });
   });
 }

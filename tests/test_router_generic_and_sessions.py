@@ -14,6 +14,7 @@ from scanwifi.domain.models import NetworkContext
 from scanwifi.router import (
     GenericRouterProvider,
     HitronProvider,
+    HuaweiProvider,
     RouterActionError,
     RouterClient,
     RouterCredentials,
@@ -725,15 +726,23 @@ def test_router_manager_detects_and_configures_generic_panel(
         del self
         return None
 
+    async def no_huawei(self: HuaweiProvider) -> RouterInfo | None:
+        del self
+        return None
+
     async def no_tr064(self: Tr064Provider) -> RouterInfo | None:
         del self
         return None
 
     async def fake_client(self: GenericRouterProvider) -> httpx.AsyncClient:
-        del self
-        return httpx.AsyncClient(transport=httpx.MockTransport(fake.handler))
+        if self._client is None:  # noqa: SLF001 - persistent test transport
+            self._client = httpx.AsyncClient(  # noqa: SLF001
+                transport=httpx.MockTransport(fake.handler)
+            )
+        return self._client  # noqa: SLF001
 
     monkeypatch.setattr(HitronProvider, "detect", no_hitron)
+    monkeypatch.setattr(HuaweiProvider, "detect", no_huawei)
     monkeypatch.setattr(Tr064Provider, "detect", no_tr064)
     monkeypatch.setattr(GenericRouterProvider, "_get_client", fake_client)
 

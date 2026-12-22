@@ -8,7 +8,6 @@ default passwords, brute force, or bypass authentication.
 
 from __future__ import annotations
 
-import ipaddress
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
@@ -23,6 +22,11 @@ from scanwifi.router.base import (
     RouterSessionState,
     RouterWifiNetwork,
 )
+from scanwifi.router.http_local import (
+    allowed_local_url,
+    gateway_host,
+    normalize_base_url,
+)
 
 MAX_PAGE_BYTES = 512_000
 MAX_REDIRECTS = 4
@@ -32,7 +36,6 @@ GATEWAY_CANDIDATES = (
     "http://{gateway}:8080",
     "https://{gateway}:8443",
 )
-LOCAL_SUFFIXES = (".local", ".lan", ".home", ".internal", ".arpa")
 HTML_ACCEPT = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5"
 VENDOR_HINTS: tuple[tuple[tuple[str, ...], str], ...] = (
     (("tp-link", "tplink", "archer", "deco"), "TP-Link"),
@@ -279,47 +282,6 @@ def _title_has_router_hint(title: str | None) -> bool:
     return any(hint in lowered for hint in ROUTER_TITLE_HINTS)
 
 
-def _gateway_host(value: str) -> str:
-    if "://" in value:
-        parsed = urlparse(value)
-        return parsed.hostname or value
-    return value.strip().strip("[]")
-
-
-def _normalize_base_url(value: str) -> str | None:
-    candidate = value.strip()
-    if not candidate:
-        return None
-    if "://" not in candidate:
-        candidate = "http://" + candidate
-    parsed = urlparse(candidate)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        return None
-    if parsed.username or parsed.password:
-        return None
-    return candidate.rstrip("/")
-
-
-def _is_private_host(host: str) -> bool:
-    lowered = host.lower().strip("[]")
-    if lowered == "localhost":
-        return True
-    try:
-        address = ipaddress.ip_address(lowered)
-    except ValueError:
-        return lowered.endswith(LOCAL_SUFFIXES) or "." not in lowered
-    return bool(address.is_private or address.is_loopback or address.is_link_local)
-
-
-def _allowed_url(url: str) -> bool:
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        return False
-    if parsed.username or parsed.password:
-        return False
-    return _is_private_host(parsed.hostname)
-
-
 class GenericRouterProvider:
     """Best-effort login adapter for local router admin panels.
 
@@ -335,7 +297,7 @@ class GenericRouterProvider:
         gateway: str,
         credentials: RouterCredentials | None = None,
     ) -> None:
-        self.gateway = _gateway_host(gateway)
+        self.gateway = gateway_host(gateway)
         self.credentials = credentials or RouterCredentials()
         self.base_url: str | None = None
         self.info: RouterInfo | None = None
@@ -352,7 +314,7 @@ class GenericRouterProvider:
             # Local routers commonly use self-signed HTTPS certificates and this
             # adapter only talks to private/local addresses.
             self._client = httpx.AsyncClient(
-                timeout=httpx.Timeout(5.0, connect=2.0),
+                timeout=httpx.Timeout(4.0, connect=1.2),
                 follow_redirects=False,
                 verify=False,
                 headers={"User-Agent": "ScanWiFiJoshBen/0.7"},
@@ -377,7 +339,7 @@ class GenericRouterProvider:
     def _candidate_bases(self) -> list[str]:
         candidates: list[str] = []
         if self.credentials.base_url:
-            normalized = _normalize_base_url(self.credentials.base_url)
+            normalized = normalize_base_url(self.credentials.base_url)
             if normalized:
                 candidates.append(normalized)
         for template in GATEWAY_CANDIDATES:
@@ -402,7 +364,7 @@ class GenericRouterProvider:
         current_headers = dict(headers or {})
         origin_host = (urlparse(url).hostname or "").lower()
         for _ in range(MAX_REDIRECTS + 1):
-            if not _allowed_url(current):
+            if not allowed_local_url(current):
                 return None
             if origin_host and (urlparse(current).hostname or "").lower() != origin_host:
                 return None
@@ -422,7 +384,7 @@ class GenericRouterProvider:
                 if not location:
                     return response
                 next_url = urljoin(str(response.url), location)
-                if not _allowed_url(next_url):
+                if not allowed_local_url(next_url):
                     return None
                 if (urlparse(next_url).hostname or "").lower() != origin_host:
                     return None
@@ -459,7 +421,7 @@ class GenericRouterProvider:
         self.auth_error = None
         client = await self._get_client()
         for base in self._candidate_bases():
-            if not _allowed_url(base):
+            if not allowed_local_url(base):
                 continue
             response = await self._request(client, "GET", base, headers={"Accept": HTML_ACCEPT})
             if response is None:
@@ -524,7 +486,7 @@ class GenericRouterProvider:
         self.auth_error = None
         self.credentials = credentials
         if credentials.base_url:
-            normalized = _normalize_base_url(credentials.base_url)
+            normalized = normalize_base_url(credentials.base_url)
             if normalized:
                 self.base_url = normalized
         if not credentials.username and not credentials.password:
@@ -654,7 +616,7 @@ class GenericRouterProvider:
                 "El formulario de acceso apunta a un host externo; no se envían credenciales."
             )
             return False
-        if not _allowed_url(action):
+        if not allowed_local_url(action):
             self.auth_error = "El formulario de acceso apunta a una dirección no permitida."
             return False
         data = dict(form.hidden_fields)

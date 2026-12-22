@@ -51,10 +51,11 @@ En `Wi-Fi` → **Contraseña Wi-Fi y código QR**:
 
 En `Ajustes → Router y DHCP`:
 
-- Detecta el router con TR-064, el adaptador Hitron/CHITA o un panel web genérico (formulario HTML o HTTP Basic/Digest).
+- Detecta el router con TR-064, el adaptador Hitron/CHITA, Huawei ONT o un panel web genérico (formulario HTML o HTTP Basic/Digest).
 - Introduce credenciales locales; se mantienen solo en memoria del backend. **Cerrar sesión** borra credenciales y cookies del servidor.
 - Muestra el estado de la sesión: activa/inactiva, método, inicio y último uso. Si el router caduca la sesión, se intenta un único re-login automático.
 - En Hitron/CHITA lee `/1/Device/Hosts`, `/1/Device/WiFi/Client` y `/1/Device/WiFi/SSIDs`.
+- En Huawei ONT (como HG8145X6-10 con `CfgMode=AMCLARO`) inicia sesión con `GetRandCount.asp` + `login.cgi` y contraseña Base64, con un único intento por acción para no bloquear la cuenta; no expone lista de clientes.
 - El panel genérico identifica el formulario de acceso y confirma la sesión; no prueba contraseñas por defecto, no envía credenciales por GET ni a hosts externos, y no inventa una lista de clientes si el router no expone una API compatible. No soporta formularios con cifrado JavaScript propietario; en HTTPS local acepta certificados autofirmados.
 - Detecta capacidades reales de bloqueo: control de acceso Wi-Fi (`/1/Device/WiFi/AccessControl`) y pausa de Internet (`/1/Device/Hosts/Pause`).
 - Importa una lista JSON/CSV de clientes si el router no tiene API compatible.

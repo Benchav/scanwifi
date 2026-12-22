@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import xml.etree.ElementTree as ET
 
 import httpx
@@ -147,7 +148,7 @@ class Tr064Provider:
     def _client(self, timeout: float = 6.0, *, auth: Auth | None = None) -> httpx.AsyncClient:
         resolved_auth = auth if auth is not None else self._auth
         return httpx.AsyncClient(
-            timeout=httpx.Timeout(timeout, connect=4.0),
+            timeout=httpx.Timeout(timeout, connect=min(4.0, timeout)),
             follow_redirects=True,
             auth=resolved_auth,
             headers={"User-Agent": "ScanWiFiJoshBen/0.7"},
@@ -156,27 +157,47 @@ class Tr064Provider:
     async def detect(self) -> RouterInfo | None:
         bases = [self.credentials.base_url] if self.credentials.base_url else []
         bases.extend(f"http://{self.gateway}:{port}" for port in TR064_PORTS)
-        async with self._client() as client:
-            for base in bases:
-                if not base:
-                    continue
-                for path in ("/tr64desc.xml", "/tr064desc.xml"):
-                    url = base.rstrip("/") + path
-                    try:
-                        response = await client.get(url)
-                    except httpx.HTTPError:
-                        continue
-                    if response.status_code != 200 or len(response.content) > 1_000_000:
-                        continue
-                    parsed = parse_tr064_description(response.text, base)
-                    if parsed is None:
-                        continue
-                    info, control_url = parsed
-                    info.session = self._session
-                    self.base_url = base
-                    self.control_url = control_url
-                    self.info = info
-                    return info
+        targets: list[tuple[str, str]] = []
+        for base in bases:
+            if not base:
+                continue
+            for path in ("/tr64desc.xml", "/tr064desc.xml"):
+                targets.append((base, base.rstrip("/") + path))
+
+        async def probe(
+            client: httpx.AsyncClient,
+            base: str,
+            url: str,
+        ) -> tuple[RouterInfo, str, str] | None:
+            try:
+                response = await client.get(url)
+            except httpx.HTTPError:
+                return None
+            if response.status_code != 200 or len(response.content) > 1_000_000:
+                return None
+            parsed = parse_tr064_description(response.text, base)
+            if parsed is None:
+                return None
+            info, control_url = parsed
+            if control_url is None:
+                return None
+            return info, control_url, base
+
+        if not targets:
+            return None
+        async with self._client(timeout=2.0) as client:
+            results = await asyncio.gather(
+                *(probe(client, base, url) for base, url in targets)
+            )
+        for result in results:
+            if result is None:
+                continue
+            info, control_url, base = result
+            info.session = self._session
+            self.base_url = base
+            self.control_url = control_url
+            self.info = info
+            return info
         return None
 
     async def authenticate(self, credentials: RouterCredentials) -> bool:

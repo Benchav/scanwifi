@@ -30,6 +30,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   generic: "Panel web genérico",
   tr064: "TR-064",
   hitron: "Hitron / CHITA",
+  huawei: "Huawei / ONT",
 };
 
 const LOGIN_METHOD_LABELS: Record<string, string> = {
@@ -205,10 +206,10 @@ export function RouterPanel({
         </div>
       ) : (
         <p className="panel-copy">
-          Detecta el panel del router en la puerta de enlace: Hitron/CHITA, TR-064 o panel web
-          genérico con formulario de acceso o autenticación HTTP Basic/Digest. Solo se usan las
-          credenciales que escribas aquí; no se prueban contraseñas por defecto ni se guardan en
-          disco.
+          Detecta el panel del router en la puerta de enlace: Hitron/CHITA, Huawei ONT,
+          TR-064 o panel web genérico con formulario de acceso o autenticación HTTP Basic/Digest.
+          Solo se usan las credenciales que escribas aquí; no se prueban contraseñas por defecto
+          ni se guardan en disco.
         </p>
       )}
 
@@ -219,6 +220,7 @@ export function RouterPanel({
           <span>Proveedor</span>
           <select value={provider} onChange={(event) => setProvider(event.target.value)}>
             <option value="auto">Detectar automáticamente</option>
+            <option value="huawei">Huawei / ONT</option>
             <option value="generic">Panel web genérico</option>
             <option value="tr064">TR-064 estándar</option>
             <option value="hitron">Hitron / CHITA</option>

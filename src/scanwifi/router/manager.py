@@ -17,6 +17,7 @@ from scanwifi.router.base import (
 )
 from scanwifi.router.generic import GenericRouterProvider
 from scanwifi.router.hitron import HitronProvider
+from scanwifi.router.huawei import HuaweiProvider
 from scanwifi.router.tr064 import Tr064Provider
 
 
@@ -47,12 +48,14 @@ class RouterManager:
         host = _host_from_url(gateway)
         if not host:
             return None
+        cache_ttl = (
+            timedelta(minutes=5) if self.info is not None else timedelta(seconds=60)
+        )
         if (
             not force
-            and self.info is not None
             and self._gateway == host
             and self._checked_at is not None
-            and datetime.now(UTC) - self._checked_at < timedelta(minutes=5)
+            and datetime.now(UTC) - self._checked_at < cache_ttl
         ):
             return self.info
         if self._provider is not None:
@@ -75,6 +78,19 @@ class RouterManager:
             self._checked_at = datetime.now(UTC)
             return hitron_info
         await hitron.close()
+
+        huawei = HuaweiProvider(host, self.credentials)
+        huawei_info = await huawei.detect()
+        if huawei_info is not None:
+            self._provider = huawei
+            self.info = huawei_info
+            if not huawei_info.session.active:
+                self.info.error = (
+                    "Introduce las credenciales locales del router Huawei para iniciar sesión."
+                )
+            self._checked_at = datetime.now(UTC)
+            return huawei_info
+        await huawei.close()
 
         tr064 = Tr064Provider(host, self.credentials)
         info = await tr064.detect()
@@ -114,6 +130,8 @@ class RouterManager:
     ) -> RouterProvider:
         if provider_name == "hitron":
             return HitronProvider(host, credentials)
+        if provider_name == "huawei":
+            return HuaweiProvider(host, credentials)
         if provider_name == "generic":
             return GenericRouterProvider(host, credentials)
         return Tr064Provider(host, credentials)
@@ -130,17 +148,16 @@ class RouterManager:
         provider_name = credentials.provider
         if provider_name in (None, "", "auto"):
             if self.info is None:
-                await self.detect(host)
+                await self.detect(host, force=True)
             if self.info is not None:
                 provider_name = self.info.provider
-            elif credentials.base_url:
-                candidate = GenericRouterProvider(host, credentials)
-                if await candidate.detect() is not None:
-                    provider_name = "generic"
-                await candidate.close()
             if provider_name in (None, "", "auto"):
-                provider_name = "tr064"
-        if provider_name not in ("hitron", "tr064", "generic"):
+                self._error = (
+                    "No se detecto un proveedor de router compatible en la puerta de enlace."
+                )
+                self._checked_at = datetime.now(UTC)
+                return self.info
+        if provider_name not in ("hitron", "tr064", "generic", "huawei"):
             provider_name = "tr064"
         if self._provider is not None:
             await self._provider.close()

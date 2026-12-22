@@ -1,6 +1,7 @@
 /* Scan WiFi JoshBen service worker: cachea solo el shell local, nunca /api. */
 const CACHE_PREFIX = "scanwifi-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}0.7.0`;
+const CACHE_REVISION = "0.7.0-r2";
+const CACHE_NAME = `${CACHE_PREFIX}${CACHE_REVISION}`;
 const CORE_ASSETS = [
   "/",
   "/index.html",
@@ -17,7 +18,11 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(CORE_ASSETS))
+      .then((cache) =>
+        cache.addAll(
+          CORE_ASSETS.map((url) => new Request(url, { cache: "reload" })),
+        ),
+      )
       .then(() => self.skipWaiting()),
   );
 });
@@ -70,13 +75,15 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) return cached;
-      return fetch(request).then((response) => {
-        if (response.ok && response.type === "basic") {
-          const copy = response.clone();
-          void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      });
+      return fetch(request)
+        .then((response) => {
+          if (response.ok && response.type === "basic") {
+            const copy = response.clone();
+            void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        })
+        .catch(async () => (await caches.match(request)) || Response.error());
     }),
   );
 });

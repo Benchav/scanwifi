@@ -243,6 +243,8 @@ class RouterStatusView(BaseModel):
     manufacturer: str | None = None
     model: str | None = None
     firmware: str | None = None
+    admin_url: str | None = None
+    admin_title: str | None = None
     gateway_ip: str | None = None
     supports_client_list: bool = False
     supports_block: bool = False
@@ -251,6 +253,12 @@ class RouterStatusView(BaseModel):
     supports_pause: bool = False
     supports_wifi_password: bool = False
     connected: bool = False
+    authenticated: bool = False
+    session_active: bool = False
+    login_method: str | None = None
+    session_started_at: datetime | None = None
+    session_last_used_at: datetime | None = None
+    session_expires_at: datetime | None = None
     error: str | None = None
     clients: list[RouterClientView] = Field(default_factory=list)
     checked_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

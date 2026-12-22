@@ -47,6 +47,7 @@ Las pruebas automatizadas en `tests/` no dependen de hardware real ni acceso a l
 - `tests/test_web_api.py`: API FastAPI con base temporal, reconciliacion de confianza, estado `NO RECONOCIDO`, vinculacion de identidades multi-MAC, resolucion de nombres, linea base, nombres personalizados, clientes de router, presencia, historial de velocidad, exportacion y migracion de esquema legado.
 - `tests/test_name_diagnostics.py`: diagnostico por protocolo, respuestas genericas descartadas y conservacion de alias manuales.
 - `tests/test_router_and_cli.py`: parser Hitron `Hosts_List`/`Client_List`, login compatible con la API local, lectura combinada de clientes, bloqueo/desbloqueo por Access Control y Pause/Resume con CSRF y verificacion por relectura.
+- `tests/test_router_generic_and_sessions.py`: deteccion de paneles web genericos, formularios HTML con CSRF, HTTP Basic/Digest, rechazo de formularios GET y acciones externas, re-login tras caducidad de sesion en Hitron y panel generico, validacion real de credenciales TR-064 y cierre de sesion via API.
 - `tests/test_wifi_and_speedtest.py`: parseo de `netsh wlan show profile ... key=clear` en espanol/ingles, lectura local de credenciales y generacion/escape de payload QR Wi-Fi.
 - `tests/test_video_quality.py`: metricas de throughput, escalera de calidad, estabilidad, videollamada, avisos Wi-Fi, persistencia SQLite y API de trabajos de video.
 

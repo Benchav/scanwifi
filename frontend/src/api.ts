@@ -174,6 +174,7 @@ export const api = {
       }),
     }),
   refreshRouter: () => request<RouterStatus>("/router/refresh", { method: "POST" }),
+  logoutRouter: () => request<RouterStatus>("/router/logout", { method: "POST" }),
   importRouterClients: (clients: RouterClient[]) =>
     request<RouterStatus>("/router/import", {
       method: "POST",

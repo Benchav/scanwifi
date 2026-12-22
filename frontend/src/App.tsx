@@ -485,6 +485,7 @@ export default function App() {
               onCreateBaseline={() => void dashboard.createBaseline()}
               onRefreshRouter={dashboard.refreshRouter}
               onConfigureRouter={dashboard.configureRouter}
+              onLogoutRouter={dashboard.logoutRouter}
               onImportRouterClients={dashboard.importRouterClients}
               onInstallOokla={dashboard.installOoklaCli}
             />

@@ -34,6 +34,7 @@ interface SettingsViewProps {
     provider?: string,
     baseUrl?: string,
   ) => Promise<RouterStatus | null>;
+  onLogoutRouter: () => Promise<RouterStatus | null>;
   onImportRouterClients: (clients: RouterClient[]) => Promise<RouterStatus | null>;
   onInstallOokla: (acceptLicense: boolean) => Promise<unknown>;
 }
@@ -46,6 +47,7 @@ export function SettingsView({
   onCreateBaseline,
   onRefreshRouter,
   onConfigureRouter,
+  onLogoutRouter,
   onImportRouterClients,
   onInstallOokla,
 }: SettingsViewProps) {
@@ -193,6 +195,7 @@ export function SettingsView({
           busyAction={busyAction}
           onRefresh={onRefreshRouter}
           onConfigure={onConfigureRouter}
+          onLogout={onLogoutRouter}
           onImport={onImportRouterClients}
         />
         <SpeedEnginePanel busyAction={busyAction} onInstall={onInstallOokla} />

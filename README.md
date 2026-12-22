@@ -27,7 +27,7 @@ Combina un motor Python asíncrono (ARP, ICMP, TCP, mDNS, SSDP/UPnP, WSD, NetBIO
 - **Modelo de confianza honesto:** los equipos nuevos o con MAC aleatoria nueva se marcan como `NO RECONOCIDO`; solo los bloqueados explícitamente son `INTRUSO`.
 - **Modo validación por presencia:** apaga el Wi-Fi de un dispositivo desconocido, observa cuál desaparece y asígnale su nombre real.
 - **Contraseña Wi-Fi y conexión por QR:** muestra bajo demanda la contraseña de la red actual desde Windows (`netsh`) o desde el router Hitron autenticado, y genera un código QR local para conectar teléfonos. Nunca se guarda en SQLite ni reportes.
-- **Integración de router global:** TR-064 genérico, Hitron/CHITA con endpoints locales `/1/Device/Hosts`, `/1/Device/WiFi/Client`, `/1/Device/WiFi/SSIDs` y `/1/Device/WiFi/AccessControl`, importación de listas DHCP y proveedores opcionales.
+- **Integración de router global:** TR-064 genérico con validación real de credenciales (Basic/Digest), Hitron/CHITA con endpoints locales `/1/Device/Hosts`, `/1/Device/WiFi/Client`, `/1/Device/WiFi/SSIDs` y `/1/Device/WiFi/AccessControl`, y detección de **paneles web genéricos** con inicio de sesión por formulario HTML o HTTP Basic/Digest. Gestiona la sesión en memoria (inicio, último uso, caducidad, re-login automático y cierre de sesión) e importación de listas DHCP.
 - **Bloqueo y desbloqueo real en router:** usa control de acceso Wi-Fi (`Block Listed`/`Allow Listed`) o pausa/reanudación de Internet por host, con confirmación por relectura del estado del router. El botón “Desbloquear en router” revierte el bloqueo real.
 - **Acciones de seguridad:** bloqueo real en router cuando la API lo permite; guía y generación segura para cambiar la contraseña Wi-Fi.
 - **Precisión opcional:** Nmap y Npcap/Scapy se detectan y se usan si están instalados.
@@ -171,11 +171,14 @@ La nueva MAC comparte nombre, propietario, autorización y bloqueo con las demá
 
 Así puedes vincular un teléfono que oculta su nombre sin instalar nada en él.
 
-### Router y bloqueo real
+### Router, inicio de sesión y bloqueo real
 
-- **TR-064:** estándar para routers compatibles; obtiene hostname, MAC, IP, interfaz y estado.
-- **Hitron/CHITA3.1:** detección de modelo y firmware por la API local; lectura real de `/1/Device/Hosts`, `/1/Device/WiFi/Client` y `/1/Device/WiFi/SSIDs` tras el login local. Si el firmware no devuelve clientes, el panel lo informa sin inventar datos.
-- **Importación:** pega JSON/CSV con MAC, IP y hostname desde cualquier router sin API.
+- **TR-064:** estándar para routers compatibles; valida las credenciales con una llamada real (Basic o Digest) antes de marcar la sesión como activa y lee hostname, MAC, IP, interfaz y estado.
+- **Hitron/CHITA3.1:** detección de modelo y firmware por la API local; lectura real de `/1/Device/Hosts`, `/1/Device/WiFi/Client` y `/1/Device/WiFi/SSIDs` tras el login local. El login se confirma consultando un endpoint autenticado antes de dar la sesión por válida.
+- **Panel web genérico:** detecta el panel de administración en la puerta de enlace o en una URL local indicada, identifica el formulario de acceso y admite login por formulario HTML (incluidos campos ocultos/CSRF) o desafío HTTP Basic/Digest. Solo usa las credenciales escritas por el usuario; no prueba contraseñas por defecto ni hace fuerza bruta. Los formularios con cifrado JavaScript propietario se informan como no compatibles en lugar de adivinarse.
+- **Sesión en memoria:** muestra si la sesión está activa, el método de login, inicio y último uso. Si el router caduca la sesión, la app intenta un único re-login automático con las credenciales aún en memoria y avisa si falla. **Cerrar sesión** borra credenciales y cookies del servidor.
+- **Límites de seguridad del login genérico:** solo se envían credenciales por POST al mismo host local del panel; se rechazan formularios con acción externa, formularios GET y redirecciones a otros hosts. Las credenciales y cookies nunca se guardan en disco.
+- **Importación:** pega JSON/CSV con MAC, IP y hostname desde cualquier router sin API. El panel genérico no inventa una lista de clientes si el router no expone una API compatible.
 - **Bloqueo real en router:** tras conectar las credenciales locales, el panel detecta control de acceso Wi-Fi (`/1/Device/WiFi/AccessControl`) y pausa de Internet (`/1/Device/Hosts/Pause`). Solo muestra éxito si el router confirma el cambio al releer su estado.
 - **Desbloqueo real en router:** en la ficha del dispositivo bloqueado aparece **Desbloquear en router**; revierte la regla Wi-Fi o reanuda Internet y actualiza el inventario local.
 - **Bloquear en inventario:** el botón “Bloquear en inventario” solo marca el estado local; no expulsa al dispositivo de la red.
@@ -218,7 +221,7 @@ La API se sirve en `http://127.0.0.1:8765/api` y la documentación interactiva e
 | Dispositivos | `GET /api/devices/{ip_o_mac}`, `POST /api/devices/{id}/trust` (acepta `link_to_mac`), `PUT /api/devices/{id}/alias`, `POST /api/devices/{id}/resolve-name`, `POST /api/devices/{id}/block`, `DELETE /api/devices/{id}` |
 | Identidades | `GET /api/identities` |
 | Validación | `POST /api/validation/start?duration=180`, `GET /api/validation/{id}`, `POST /api/validation/{id}/stop` |
-| Router | `GET /api/router`, `POST /api/router/configure`, `POST /api/router/refresh`, `POST /api/router/import`, `POST /api/router/block`, `POST /api/router/unblock` |
+| Router | `GET /api/router`, `POST /api/router/configure`, `POST /api/router/refresh`, `POST /api/router/logout`, `POST /api/router/import`, `POST /api/router/block`, `POST /api/router/unblock` |
 | Inventario | `POST /api/baseline` |
 | Velocidad | `POST /api/speedtest`, `GET /api/speedtest/{id}`, `GET /api/speedtest/{id}/events`, `GET /api/speedtest/latest`, `GET /api/speedtest/history`, `GET /api/speedtest/engine`, `POST /api/speedtest/install-cli` |
 | Video | `POST /api/video-test`, `GET /api/video-test/{id}`, `GET /api/video-test/{id}/events`, `POST /api/video-test/{id}/cancel`, `GET /api/video-test/latest`, `GET /api/video-test/history` |
@@ -263,6 +266,7 @@ El motor mejora la detección con ARP/NDP, ICMP/TCP, mDNS/SSDP/WSD, DHCP y route
 - El test de velocidad y la prueba de video miden Internet desde este equipo, no el consumo individual de cada dispositivo.
 - La prueba de video mide la capacidad sostenida en ese momento; otros equipos, habitaciones o la congestión del CDN pueden dar resultados distintos.
 - Algunos firewalls bloquean ICMP/NetBIOS; el escaneo profundo activa más rutas de detección.
+- El login de panel web genérico no puede resolver formularios con cifrado JavaScript propietario; en ese caso lo informa como no compatible. En HTTPS local acepta certificados autofirmados porque es habitual en routers domésticos y solo se conecta a direcciones locales/privadas.
 - El bloqueo MAC puede ser evadido con MAC privada; cambiar la contraseña Wi-Fi es más fuerte.
 - Nmap/Npcap y el CLI oficial de Ookla son opcionales/descargables y no se instalan silenciosamente.
 
@@ -275,7 +279,8 @@ El panel muestra la evidencia y “Nombre no expuesto” cuando no hay dato real
 - Si usas `--host 0.0.0.0`, el CLI muestra una advertencia.
 - Las peticiones de descubrimiento están limitadas a la subred privada local.
 - Los descriptores UPnP/WSD tienen límites de tamaño y bloqueo de `DOCTYPE`/`ENTITY`.
-- Las credenciales del router se mantienen solo en memoria del servidor local; no se guardan en SQLite, reportes ni git.
+- Las credenciales del router se mantienen solo en memoria del servidor local; no se guardan en SQLite, reportes ni git. Las cookies de sesión del router viven únicamente en el cliente HTTP en memoria y se descartan al cerrar sesión o salir.
+- El login de panel web genérico solo usa las credenciales introducidas por el usuario, envía por POST al mismo host local, rechaza formularios GET y acciones/redirecciones externas, y no prueba contraseñas por defecto ni realiza fuerza bruta.
 - El bloqueo real, el desbloqueo real y el cambio de contraseña requieren una API compatible y confirmación explícita.
 - La contraseña Wi-Fi se devuelve solo al pulsar explícitamente el botón, con cabeceras `no-store`, sin guardarse en SQLite, reportes ni logs.
 - El QR contiene la contraseña Wi-Fi; se genera localmente y se limpia de la pantalla al pulsar “Ocultar”.

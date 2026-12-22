@@ -15,11 +15,16 @@ from scanwifi.router.base import (
     RouterClient,
     RouterCredentials,
     RouterInfo,
+    RouterSessionState,
     RouterWifiNetwork,
 )
 
 MAC_RE = re.compile(r"^[0-9a-f]{2}(?::[0-9a-f]{2}){5}$", re.IGNORECASE)
 IP_RE = re.compile(r"^\d{1,3}(?:\.\d{1,3}){3}$")
+LOGIN_PASSWORD_RE = re.compile(
+    r"<input[^>]+type\s*=\s*[\"']?password",
+    re.IGNORECASE,
+)
 MODEL_RE = re.compile(r"modelName\s*[:=]\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 UNICODE_ESCAPE_RE = re.compile(r"%u([0-9a-fA-F]{4})")
 INTEGER_RE = re.compile(r"-?\d+")
@@ -325,8 +330,11 @@ class HitronProvider:
         self.credentials = credentials or RouterCredentials()
         self.base_url = self.credentials.base_url or f"http://{gateway}"
         self.info: RouterInfo | None = None
+        self.auth_error: str | None = None
         self._client: httpx.AsyncClient | None = None
         self._authenticated = False
+        self._session = RouterSessionState()
+        self._reauth_blocked = False
         self._working_endpoint: str | None = None
         self._serial: str | None = None
         self._tried_endpoints: list[str] = []
@@ -356,6 +364,17 @@ class HitronProvider:
         if self._client is not None:
             await self._client.aclose()
             self._client = None
+        self._authenticated = False
+        self._session.expire()
+
+    async def logout(self) -> None:
+        self._csrf = None
+        self._ac_rules = []
+        await self.close()
+
+    def _mark_session_expired(self) -> None:
+        self._authenticated = False
+        self._session.expire()
 
     async def detect(self) -> RouterInfo | None:
         client = await self._get_client()
@@ -390,19 +409,34 @@ class HitronProvider:
             manufacturer="Hitron",
             model=model,
             firmware=firmware,
+            admin_url=self.base_url,
             supports_client_list=True,
+            session=self._session,
         )
         if serial:
             self._serial = serial
         return self.info
 
+    @staticmethod
+    def _looks_like_login_html(text: str) -> bool:
+        return bool(LOGIN_PASSWORD_RE.search(text))
+
     async def authenticate(self, credentials: RouterCredentials) -> bool:
+        self.auth_error = None
         self.credentials = credentials
+        self._authenticated = False
+        self._reauth_blocked = False
+        self._session.expire()
         if credentials.base_url:
-            self.base_url = credentials.base_url
-            if self._client is not None:
+            normalized_base = credentials.base_url.rstrip("/")
+            if self._client is not None and self.base_url.rstrip("/") != normalized_base:
                 await self.close()
+            self.base_url = normalized_base
         if not credentials.username:
+            self.auth_error = "Introduce el usuario del router Hitron."
+            return False
+        if self.info is None and await self.detect() is None:
+            self.auth_error = "No se detectó un router Hitron/CHITA compatible."
             return False
         client = await self._get_client()
         model = json.dumps(
@@ -424,63 +458,121 @@ class HitronProvider:
                 headers=headers,
             )
         except httpx.HTTPError:
+            self.auth_error = "No se pudo comunicar con el router Hitron."
             return False
         if response.status_code >= 400:
+            self.auth_error = (
+                f"El router Hitron rechazó el inicio de sesión (HTTP {response.status_code})."
+            )
             return False
-        if "json" in response.headers.get("content-type", "").lower():
-            try:
-                payload = response.json()
-            except ValueError:
-                payload = None
-        else:
-            try:
-                payload = json.loads(response.text)
-            except ValueError:
-                payload = None
+        payload: Any = None
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        explicit_success = False
         if isinstance(payload, dict):
             result = str(payload.get("result", "")).strip().lower()
             err_code = str(payload.get("errCode", "")).strip()
             if result == "success" or err_code == "000":
-                self._authenticated = True
-                if self.info is not None:
-                    self.info.supports_client_list = True
-                    self.info.error = None
-                return True
-            if result or err_code:
+                explicit_success = True
+            elif result or err_code:
+                self.auth_error = "Credenciales rechazadas por el router Hitron."
                 return False
-        body = response.text.lower()
-        if any(token in body for token in ("invalid", "failed", "denied", "error")):
+        if not explicit_success:
+            body = response.text.lower()
+            if any(token in body for token in ("invalid", "failed", "denied", "error")):
+                self.auth_error = "Credenciales rechazadas por el router Hitron."
+                return False
+        if not await self._verify_authenticated(client):
+            self.auth_error = "El router Hitron no confirmó la sesión iniciada."
             return False
         self._authenticated = True
+        self._session.start("hitron-json")
         if self.info is not None:
             self.info.supports_client_list = True
+            self.info.error = None
         return True
 
-    async def _fetch_json(self, client: httpx.AsyncClient, endpoint: str) -> Any | None:
+    async def _verify_authenticated(self, client: httpx.AsyncClient) -> bool:
+        for endpoint in ("/1/Device/Hosts", "/1/Device/WiFi/Client"):
+            payload = await self._fetch_json(client, endpoint, allow_reauth=False)
+            if isinstance(payload, (dict, list)):
+                return True
+        return False
+
+    async def _reauthenticate(self, client: httpx.AsyncClient) -> bool:
+        del client
+        if self._reauth_blocked or not self.credentials.username:
+            return False
+        if await self.authenticate(self.credentials):
+            return True
+        self._reauth_blocked = True
+        return False
+
+    async def _ensure_authenticated(self) -> bool:
+        if self._authenticated and self._session.active:
+            return True
+        if not self.credentials.username:
+            if self.info is not None and not self.info.error:
+                self.info.error = (
+                    "Introduce las credenciales locales del router para leer clientes."
+                )
+            return False
+        if await self.authenticate(self.credentials):
+            return True
+        if self.info is not None and self.auth_error:
+            self.info.error = self.auth_error
+        return False
+
+    async def _fetch_json(
+        self,
+        client: httpx.AsyncClient,
+        endpoint: str,
+        *,
+        allow_reauth: bool = True,
+    ) -> Any | None:
         self._tried_endpoints.append(endpoint)
         try:
             response = await client.get(endpoint)
         except httpx.HTTPError:
+            return None
+        if response.status_code in (401, 403):
+            self._mark_session_expired()
+            if allow_reauth and await self._reauthenticate(client):
+                return await self._fetch_json(client, endpoint, allow_reauth=False)
+            if allow_reauth and self.info is not None:
+                self.info.error = "La sesión del router Hitron caducó; vuelve a conectar."
             return None
         if response.status_code != 200:
             return None
         content_type = response.headers.get("content-type", "").lower()
         text = response.text.lstrip()
         if "html" in content_type or text.startswith("<"):
+            if self._looks_like_login_html(response.text):
+                self._mark_session_expired()
+                if allow_reauth and await self._reauthenticate(client):
+                    return await self._fetch_json(client, endpoint, allow_reauth=False)
+                if allow_reauth and self.info is not None:
+                    self.info.error = "La sesión del router Hitron caducó; vuelve a conectar."
             return None
         try:
-            return response.json()
+            payload = response.json()
         except (ValueError, json.JSONDecodeError):
             try:
-                return json.loads(response.text)
+                payload = json.loads(response.text)
             except (ValueError, json.JSONDecodeError):
                 return None
+        self._session.touch()
+        return payload
 
     async def _put_model(
         self,
         client: httpx.AsyncClient,
         endpoint: str,
         model: dict[str, Any],
+        *,
+        retry: bool = True,
     ) -> Any:
         token = await self._get_csrf(client)
         origin = self.base_url.rstrip("/")
@@ -500,13 +592,23 @@ class HitronProvider:
             response = await client.post(endpoint, data=data, headers=headers)
         except httpx.HTTPError as exc:
             raise RouterActionError(f"No se pudo comunicar con el router: {exc}") from exc
+        text = response.text.strip()
+        lower = text.lower()
+        is_login_page = "<html" in lower or "<!doctype" in lower
+        if response.status_code in (401, 403) or (
+            is_login_page and self._looks_like_login_html(response.text)
+        ):
+            self._mark_session_expired()
+            if retry and await self._reauthenticate(client):
+                return await self._put_model(client, endpoint, model, retry=False)
+            raise RouterActionError(
+                "El router devolvió la pantalla de inicio de sesión; vuelve a conectar."
+            )
         if response.status_code >= 400:
             raise RouterActionError(
                 f"El router rechazó la operación (HTTP {response.status_code})."
             )
-        text = response.text.strip()
-        lower = text.lower()
-        if "<html" in lower or "<!doctype" in lower:
+        if is_login_page:
             raise RouterActionError(
                 "El router devolvió la pantalla de inicio de sesión; vuelve a conectar."
             )
@@ -532,6 +634,7 @@ class HitronProvider:
             )
         ):
             raise RouterActionError("El router no pudo guardar el cambio.")
+        self._session.touch()
         return payload
 
     async def _get_csrf(self, client: httpx.AsyncClient) -> str:
@@ -814,10 +917,10 @@ class HitronProvider:
         return True
 
     async def get_wifi_networks(self) -> list[RouterWifiNetwork]:
-        if not self._authenticated:
-            return []
         if self.info is None:
             await self.detect()
+        if not await self._ensure_authenticated():
+            return []
         client = await self._get_client()
         payload = await self._fetch_json(client, "/1/Device/WiFi/SSIDs")
         if not isinstance(payload, dict):
@@ -850,10 +953,10 @@ class HitronProvider:
         return networks
 
     async def get_clients(self) -> list[RouterClient]:
-        if not self._authenticated:
-            return []
         if self.info is None:
             await self.detect()
+        if not await self._ensure_authenticated():
+            return []
         client = await self._get_client()
         self._tried_endpoints = []
         self._hosts_raw_by_mac = {}
@@ -917,16 +1020,21 @@ class HitronProvider:
             return clients
         if self.info is not None:
             self.info.supports_client_list = False
-            self.info.error = (
-                "El router Hitron respondió al login, pero no devolvió clientes en "
-                "/1/Device/Hosts ni /1/Device/WiFi/Client. Usa el modo presencia o "
-                "importa la tabla de clientes."
-            )
+            if self._session.active:
+                self.info.error = (
+                    "El router Hitron respondió al login, pero no devolvió clientes en "
+                    "/1/Device/Hosts ni /1/Device/WiFi/Client. Usa el modo presencia o "
+                    "importa la tabla de clientes."
+                )
+            elif not self.info.error:
+                self.info.error = "La sesión del router Hitron caducó; vuelve a conectar."
         return []
 
     async def block_client(self, mac: str) -> bool:
         normalized = _normalize_router_mac(mac)
-        if not self._authenticated or not normalized:
+        if not normalized:
+            raise RouterActionError("El router no está autenticado.")
+        if not await self._ensure_authenticated():
             raise RouterActionError("El router no está autenticado.")
         if self.info is None:
             await self.detect()
@@ -966,7 +1074,9 @@ class HitronProvider:
 
     async def unblock_client(self, mac: str) -> bool:
         normalized = _normalize_router_mac(mac)
-        if not self._authenticated or not normalized:
+        if not normalized:
+            raise RouterActionError("El router no está autenticado.")
+        if not await self._ensure_authenticated():
             raise RouterActionError("El router no está autenticado.")
         if self.info is None:
             await self.detect()

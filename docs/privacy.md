@@ -31,7 +31,7 @@ La base puede contener:
 - resultados e historial de escaneos, tests de velocidad y pruebas de calidad de video;
 - configuración local de línea base e identidades multi-MAC.
 
-Las credenciales del router se mantienen únicamente en memoria del servidor local mientras la app está abierta y no se escriben en SQLite, reportes ni registros. La contraseña Wi-Fi se solicita bajo demanda, se devuelve con cabeceras `no-store` y no se persiste.
+Las credenciales del router y las cookies de sesión se mantienen únicamente en memoria del servidor local mientras la app está abierta; al cerrar sesión o salir se descartan y no se escriben en SQLite, reportes ni registros. La contraseña Wi-Fi se solicita bajo demanda, se devuelve con cabeceras `no-store` y no se persiste.
 
 El usuario puede eliminar estos datos desinstalando y borrando manualmente `%LOCALAPPDATA%\ScanWiFiJoshBen` o usando el desinstalador de la ruta PWA con la opción de borrar datos.
 
@@ -54,7 +54,7 @@ Estas acciones solo ocurren cuando el usuario las inicia:
 - **Test de velocidad**: envía tráfico de medición a servidores de Speedtest.net/Ookla y puede descargar el CLI oficial de Ookla desde la fuente oficial si el usuario acepta la licencia.
 - **Prueba de calidad de video**: genera tráfico HTTP real contra un servidor cercano de Speedtest.net durante unos segundos y consume datos.
 - **Actualizar catálogo OUI**: descarga el catálogo de fabricantes desde `wireshark.org`.
-- **Router**: conexión únicamente a la dirección local configurada por el usuario.
+- **Router**: conexión únicamente a la dirección local/privada configurada por el usuario; el login genérico no envía credenciales a hosts externos.
 
 El equipo del usuario puede aparecer con su IP pública ante esos servicios de terceros, igual que al visitar cualquier sitio web. Esos servicios se rigen por sus propias políticas de privacidad (Speedtest.net/Ookla y Wireshark). La aplicación no envía esos datos al autor del proyecto.
 
@@ -71,6 +71,7 @@ La apertura normal del panel, el escaneo de la red local, el historial y la cons
 
 - El servidor local escucha solo en `127.0.0.1` por defecto.
 - La caché de la PWA solo guarda el shell de la interfaz; no cachea respuestas `/api`.
+- El login del router solo usa las credenciales introducidas por el usuario, por POST al mismo host local, sin contraseñas por defecto ni fuerza bruta; las cookies de sesión viven solo en memoria.
 - El bloqueo/desbloqueo de dispositivos en el router requiere confirmación explícita y relectura del estado.
 
 ## Contacto

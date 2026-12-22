@@ -772,6 +772,12 @@ export function useDashboard() {
             `${status.clients.length} clientes reales obtenidos del router.`,
           );
           await refreshReport();
+        } else if (status.session_active) {
+          pushToast(
+            "success",
+            "Sesión iniciada en el router",
+            status.error ?? "Sesión activa. El router no expuso una lista de clientes compatible.",
+          );
         } else {
           pushToast(
             "info",
@@ -789,6 +795,25 @@ export function useDashboard() {
     },
     [pushToast, refreshReport],
   );
+
+  const logoutRouter = useCallback(async () => {
+    setBusyAction("router-logout");
+    try {
+      const status = await api.logoutRouter();
+      setRouterStatus(status);
+      pushToast(
+        "success",
+        "Sesión del router cerrada",
+        "Se borraron las credenciales y cookies de sesión de la memoria del servidor.",
+      );
+      return status;
+    } catch (error) {
+      pushToast("error", "No se pudo cerrar la sesión del router", getErrorMessage(error));
+      return null;
+    } finally {
+      setBusyAction(null);
+    }
+  }, [pushToast]);
 
   const blockRouter = useCallback(
     async (identifier: string, mac: string) => {
@@ -881,6 +906,7 @@ export function useDashboard() {
     openScan,
     refreshRouter,
     configureRouter,
+    logoutRouter,
     blockRouter,
     unblockRouter,
     importRouterClients,

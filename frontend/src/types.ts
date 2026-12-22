@@ -378,6 +378,8 @@ export interface RouterStatus {
   manufacturer: string | null;
   model: string | null;
   firmware: string | null;
+  admin_url: string | null;
+  admin_title: string | null;
   gateway_ip: string | null;
   supports_client_list: boolean;
   supports_block: boolean;
@@ -386,6 +388,12 @@ export interface RouterStatus {
   supports_pause: boolean;
   supports_wifi_password: boolean;
   connected: boolean;
+  authenticated: boolean;
+  session_active: boolean;
+  login_method: string | null;
+  session_started_at: string | null;
+  session_last_used_at: string | null;
+  session_expires_at: string | null;
   error: string | null;
   clients: RouterClient[];
   checked_at: string;
